@@ -18,6 +18,14 @@ type CertificateType = "external" | "internal" | "event";
 type CertificateLevel = "beginner" | "intermediate" | "advanced" | "department";
 type UploadType = "url" | "print" | "file";
 type CertificateStatus = "approved" | "rejected" | "pending";
+type CertificateLifecycleState =
+  | "draft"
+  | "review"
+  | "approval"
+  | "issued"
+  | "verified"
+  | "revoked"
+  | "archived";
 
 interface Hashes {
   sha256?: string;
@@ -38,6 +46,12 @@ interface Certificate {
   url?: string | null;
   extension?: string;
   status: string;
+  lifecycleState?: CertificateLifecycleState;
+  verificationCode?: string;
+  verifiedAt?: Date;
+  revokedAt?: Date;
+  archivedAt?: Date;
+  issuedAt?: Date;
   earnedXp: number;
   comments: Comment[];
   hashes?: Hashes;
@@ -54,5 +68,6 @@ export type {
   CertificateLevel,
   UploadType,
   CertificateStatus,
+  CertificateLifecycleState,
   Hashes,
 };

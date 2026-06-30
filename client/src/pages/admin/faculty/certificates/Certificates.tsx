@@ -957,10 +957,9 @@ const FacultyCertificates: React.FC = () => {
     setFilteredCertificates(updatedCertificates);
 
     try {
-      await axios.post("/admin/faculty/certificates/update", {
-        id: selectedCertificate,
-        action: action,
-        comments: comments,
+      await axios.put(`/certificates/${selectedCertificate}/lifecycle`, {
+        lifecycleState: action === "approved" ? "issued" : "revoked",
+        comment: comments[0]?.comment || "",
       });
 
       toast({

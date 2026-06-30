@@ -12,6 +12,7 @@ import {
   tryDeleteObject,
   uploadObject,
 } from "../services/storage/objectStorage.js";
+import { recordAuditEvent } from "../services/audit/auditService.js";
 
 const login = async (c: Context) => {
   const { mid, password } = await c.req.json();
@@ -123,6 +124,13 @@ const login = async (c: Context) => {
           ? "Faculty"
           : "Student";
     logger.info(`${roleName} ${mid} logged in at ${new Date().toISOString()}`);
+    await recordAuditEvent(c, {
+      action: "auth.login",
+      entityType: "user",
+      entityId: findUser._id.toString(),
+      summary: `${roleName} ${mid} logged in`,
+      metadata: { role: findUser.role, mid },
+    });
 
     return sendSuccess(c, 200, "Logged In", {
       role: findUser.role,
@@ -152,6 +160,13 @@ const firstTimePassword = async (c: Context) => {
             },
           },
         );
+        await recordAuditEvent(c, {
+          action: "auth.password.initialized",
+          entityType: "user",
+          entityId: user._id.toString(),
+          summary: `Initial password set for ${mid}`,
+          metadata: { mid, role: user.role },
+        });
 
         const data: Token = {
           _id: user._id.toString(),
@@ -237,6 +252,13 @@ const updateProfile = async (c: Context) => {
         },
       },
     );
+    await recordAuditEvent(c, {
+      action: "user.profile.updated",
+      entityType: "user",
+      entityId: _id,
+      summary: "User profile updated",
+      metadata: { linkedin: Boolean(linkedin), github: Boolean(github), email },
+    });
 
     return sendSuccess(c, 200, "Profile updated successfully");
   } catch (error) {
@@ -269,6 +291,13 @@ const updateProfilePicture = async (c: Context) => {
           },
         },
       );
+      await recordAuditEvent(c, {
+        action: "user.avatar.updated",
+        entityType: "user",
+        entityId: _id,
+        summary: "User avatar updated",
+        metadata: { objectId },
+      });
 
       return sendSuccess(c, 200, "Profile picture updated successfully");
     }
@@ -303,6 +332,13 @@ const updateProfilePicture = async (c: Context) => {
           },
         },
       );
+      await recordAuditEvent(c, {
+        action: "user.avatar.uploaded",
+        entityType: "user",
+        entityId: _id,
+        summary: "User avatar uploaded",
+        metadata: { objectId: storedObject._id.toString() },
+      });
 
       return sendSuccess(c, 200, "Profile picture updated successfully");
     }
@@ -315,6 +351,13 @@ const updateProfilePicture = async (c: Context) => {
         },
       },
     );
+    await recordAuditEvent(c, {
+      action: "user.avatar.updated",
+      entityType: "user",
+      entityId: _id,
+      summary: "User avatar updated",
+      metadata: { legacyImage: Boolean(image) },
+    });
 
     return sendSuccess(c, 200, "Profile picture updated successfully");
   } catch (error) {
@@ -373,6 +416,12 @@ const updatePassword = async (c: Context) => {
         },
       },
     );
+    await recordAuditEvent(c, {
+      action: "auth.password.changed",
+      entityType: "user",
+      entityId: _id,
+      summary: "User password changed",
+    });
 
     return sendSuccess(c, 200, "Password updated successfully");
   } catch (error) {

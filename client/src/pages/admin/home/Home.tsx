@@ -1,998 +1,558 @@
-import { useEffect, useState, useMemo, useCallback } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
+import { useNavigate } from "react-router";
 import {
-  BarChart,
-  Bar,
-  XAxis,
-  YAxis,
-  CartesianGrid,
-  Tooltip,
-  ResponsiveContainer,
-  Area,
-  AreaChart,
-} from "recharts";
-import {
+  Alert,
+  AlertDescription,
+  AlertIcon,
+  AlertTitle,
+  Badge,
   Box,
+  Button,
   Card,
   CardBody,
   CardHeader,
-  useToast,
-  Select,
-  Table,
-  Tbody,
-  Td,
-  Th,
-  Thead,
-  Tr,
-  Badge,
-  Button,
-  SimpleGrid,
-  Text,
   Flex,
-  Stat,
-  StatLabel,
-  StatNumber,
-  StatHelpText,
-  StatArrow,
-  VStack,
+  Grid,
+  GridItem,
   HStack,
+  Heading,
   Icon,
   Skeleton,
   SkeletonText,
-  Alert,
-  AlertIcon,
-  AlertTitle,
-  AlertDescription,
+  Stat,
+  StatHelpText,
+  StatLabel,
+  StatNumber,
+  Table,
+  Tbody,
+  Td,
+  Text,
+  Th,
+  Thead,
+  Tr,
+  VStack,
   useColorModeValue,
-  Heading,
+  useToast,
 } from "@chakra-ui/react";
 import {
-  Award,
-  Building2,
-  Calendar,
-  BarChart3,
-  RefreshCw,
-  Clock,
-  CheckCircle,
-  XCircle,
-  AlertCircle,
-  Zap,
   Activity,
-  ArrowUpRight,
+  Archive,
+  BarChart3,
+  Building2,
+  CheckCircle2,
+  Clock3,
+  Database,
+  FileCheck2,
+  FileClock,
+  FileText,
+  RefreshCw,
+  ShieldCheck,
+  UploadCloud,
+  UsersRound,
+  XCircle,
 } from "lucide-react";
-import { House, Point } from "@shared-types/House";
-import { Certificate } from "@shared-types/Certificate";
+import {
+  Area,
+  AreaChart,
+  Bar,
+  BarChart,
+  CartesianGrid,
+  ResponsiveContainer,
+  Tooltip,
+  XAxis,
+  YAxis,
+} from "recharts";
 import useAxios from "@/config/axios";
+import type { Certificate } from "@shared-types/Certificate";
+import type { House } from "@shared-types/House";
 
-// Enhanced interfaces with better typing
-interface DashboardData {
+type LifecycleState =
+  | "draft"
+  | "review"
+  | "approval"
+  | "issued"
+  | "verified"
+  | "revoked"
+  | "archived";
+
+interface DashboardResponse {
   houses: House[];
   certificates: Certificate[];
-  user: any;
-  stats?: {
-    totalStudents: number;
-    totalFaculty: number;
-    totalEvents: number;
-    activeCertifications: number;
-    monthlyGrowth: number;
-    pointsThisMonth: number;
+  enterprise: {
+    summary: {
+      tenants: number;
+      totalUsers: number;
+      certificates: number;
+      pendingReviews: number;
+      issuedCertificates: number;
+      verificationRate: number;
+      revocationRate: number;
+      activeNotifications: number;
+      events: number;
+      feedback: number;
+      storageBytes: number;
+    };
+    userCounts: {
+      admins: number;
+      faculty: number;
+      students: number;
+    };
+    lifecycleCounts: Record<LifecycleState, number>;
+    statusCounts: {
+      approved: number;
+      pending: number;
+      rejected: number;
+    };
+    monthly: Array<{
+      key: string;
+      month: string;
+      issued: number;
+      submitted: number;
+      verified: number;
+    }>;
+    storage: {
+      totalBytes: number;
+      objectCount: number;
+      byPurpose: Array<{ purpose: string; bytes: number }>;
+    };
+    recentActivity: Array<{
+      id: string;
+      title: string;
+      actor: string;
+      organization: string;
+      lifecycleState: LifecycleState;
+      status: string;
+      occurredAt: string;
+    }>;
   };
 }
 
-interface ChartDataPoint {
-  month: string;
-  points: number;
-  trend?: "up" | "down" | "stable";
-}
-
-interface HousePointsData {
-  name: string;
-  points: number;
-  color: string;
-  percentage: number;
-  members: number;
-  avgPoints: number;
-}
-
-// Enhanced enums and constants
-enum CertificateStatus {
-  APPROVED = "approved",
-  REJECTED = "rejected",
-  PENDING = "pending",
-}
-
-enum CertificateType {
-  EXTERNAL = "external",
-  INTERNAL = "internal",
-}
-
-enum CertificateLevel {
-  BEGINNER = "beginner",
-  INTERMEDIATE = "intermediate",
-  ADVANCED = "advanced",
-}
-
-// Configuration constants
-const CONFIG = {
-  CHART: {
-    COLORS: {
-      primary: "#3B82F6",
-      secondary: "#10B981",
-      accent: "#F59E0B",
-      danger: "#EF4444",
-      purple: "#8B5CF6",
-      pink: "#EC4899",
-    },
-    HOUSE_COLORS: [
-      "#3B82F6",
-      "#10B981",
-      "#F59E0B",
-      "#EF4444",
-      "#8B5CF6",
-      "#EC4899",
-      "#06B6D4",
-      "#84CC16",
-    ],
-    MONTHS_TO_SHOW: 6,
-    TABLE_PAGE_SIZE: 10,
-  },
-  TOAST: {
-    DURATION: {
-      SUCCESS: 2000,
-      ERROR: 5000,
-    },
-    POSITION: "top-right" as const,
-  },
-  THRESHOLDS: {
-    PENDING_ALERT: 5,
-    MIN_DATA_POINTS: 2,
-  },
-} as const;
-
-const MONTH_NAMES = [
-  "January",
-  "February",
-  "March",
-  "April",
-  "May",
-  "June",
-  "July",
-  "August",
-  "September",
-  "October",
-  "November",
-  "December",
-] as const;
-
-// Enhanced utility functions
-const generateMonthlyPoints = (points: Point[]): ChartDataPoint[] => {
-  if (!points || points.length === 0) return [];
-
-  const monthlyPointsMap = points.reduce((acc, point) => {
-    const date = new Date(point.createdAt);
-    const monthKey = `${MONTH_NAMES[date.getMonth()]} ${date.getFullYear()}`;
-    if (!acc[monthKey]) acc[monthKey] = 0;
-    acc[monthKey] += point.points;
-    return acc;
-  }, {} as Record<string, number>);
-
-  const sortedData = Object.entries(monthlyPointsMap)
-    .sort((a, b) => new Date(a[0]).getTime() - new Date(b[0]).getTime())
-    .map(([month, points], index, array) => {
-      const prevPoints = index > 0 ? array[index - 1][1] : points;
-      const trend: "up" | "down" | "stable" =
-        points > prevPoints ? "up" : points < prevPoints ? "down" : "stable";
-      return { month, points, trend };
-    })
-    .slice(-CONFIG.CHART.MONTHS_TO_SHOW);
-
-  return sortedData;
+const lifecycleLabels: Record<LifecycleState, string> = {
+  draft: "Draft",
+  review: "Review",
+  approval: "Approval",
+  issued: "Issued",
+  verified: "Verified",
+  revoked: "Revoked",
+  archived: "Archived",
 };
 
-const formatNumber = (num: number): string => {
-  if (num >= 1000000) return `${(num / 1000000).toFixed(1)}M`;
-  if (num >= 1000) return `${(num / 1000).toFixed(1)}K`;
-  return num.toString();
+const lifecycleColors: Record<LifecycleState, string> = {
+  draft: "gray",
+  review: "yellow",
+  approval: "orange",
+  issued: "blue",
+  verified: "green",
+  revoked: "red",
+  archived: "purple",
 };
 
-// Enhanced custom tooltip component
-interface CustomTooltipProps {
-  active?: boolean;
-  payload?: any[];
-  label?: string;
-  type?: "bar" | "line" | "pie";
-}
+const lifecycleIcons: Record<LifecycleState, typeof FileText> = {
+  draft: FileText,
+  review: FileClock,
+  approval: Clock3,
+  issued: FileCheck2,
+  verified: ShieldCheck,
+  revoked: XCircle,
+  archived: Archive,
+};
 
-const CustomTooltip: React.FC<CustomTooltipProps> = ({
-  active,
-  payload,
+const formatNumber = (value: number) =>
+  new Intl.NumberFormat("en", { notation: value >= 10000 ? "compact" : "standard" }).format(value);
+
+const formatBytes = (bytes: number) => {
+  if (!bytes) return "0 B";
+  const units = ["B", "KB", "MB", "GB", "TB"];
+  const exponent = Math.min(Math.floor(Math.log(bytes) / Math.log(1024)), units.length - 1);
+  return `${(bytes / 1024 ** exponent).toFixed(exponent === 0 ? 0 : 1)} ${units[exponent]}`;
+};
+
+const formatDate = (value: string) =>
+  new Intl.DateTimeFormat("en", {
+    month: "short",
+    day: "2-digit",
+    hour: "2-digit",
+    minute: "2-digit",
+  }).format(new Date(value));
+
+function MetricCard({
+  icon,
   label,
-}) => {
-  const bg = useColorModeValue("white", "gray.800");
-  const borderColor = useColorModeValue("gray.200", "gray.600");
-
-  if (!active || !payload || !payload.length) return null;
+  value,
+  help,
+}: {
+  icon: typeof FileText;
+  label: string;
+  value: string;
+  help: string;
+}) {
+  const cardBg = useColorModeValue("white", "gray.900");
+  const borderColor = useColorModeValue("gray.200", "gray.700");
+  const subtleBg = useColorModeValue("blue.50", "blue.900");
 
   return (
-    <Box
-      bg={bg}
-      p={3}
-      border="1px"
-      borderColor={borderColor}
-      borderRadius="xl"
-      boxShadow="xl"
-      backdropFilter="blur(10px)"
-      minW="200px"
-    >
-      <Text fontWeight="600" fontSize="sm" mb={2}>
-        {label}
-      </Text>
-      {payload.map((entry, index) => (
-        <HStack key={index} spacing={2}>
-          <Box w={3} h={3} borderRadius="full" bg={entry.color} />
-          <Text fontSize="sm" color="gray.600">
-            {entry.name}:{" "}
-            <Text as="span" fontWeight="600" color={entry.color}>
-              {formatNumber(entry.value)}
-            </Text>
-          </Text>
-        </HStack>
-      ))}
+    <Card bg={cardBg} border="1px solid" borderColor={borderColor} borderRadius="lg">
+      <CardBody>
+        <Stat>
+          <Flex align="center" justify="space-between" gap={4}>
+            <Box>
+              <StatLabel color="gray.500">{label}</StatLabel>
+              <StatNumber fontSize="2xl">{value}</StatNumber>
+              <StatHelpText mb={0}>{help}</StatHelpText>
+            </Box>
+            <Box p={3} borderRadius="lg" bg={subtleBg} color="blue.500">
+              <Icon as={icon} boxSize={5} />
+            </Box>
+          </Flex>
+        </Stat>
+      </CardBody>
+    </Card>
+  );
+}
+
+function DashboardSkeleton() {
+  return (
+    <Box p={{ base: 4, md: 8 }}>
+      <VStack align="stretch" spacing={6}>
+        <Skeleton height="44px" width="360px" />
+        <Grid templateColumns={{ base: "1fr", md: "repeat(2, 1fr)", xl: "repeat(4, 1fr)" }} gap={4}>
+          {Array.from({ length: 4 }).map((_, index) => (
+            <Skeleton key={index} height="132px" borderRadius="lg" />
+          ))}
+        </Grid>
+        <Grid templateColumns={{ base: "1fr", xl: "1.45fr .8fr" }} gap={4}>
+          <Skeleton height="360px" borderRadius="lg" />
+          <Skeleton height="360px" borderRadius="lg" />
+        </Grid>
+        <SkeletonText noOfLines={8} spacing={4} />
+      </VStack>
     </Box>
   );
-};
+}
 
-// Loading skeleton components
-const ChartSkeleton: React.FC = () => (
-  <VStack spacing={4} w="full" h="300px" justify="center">
-    <Skeleton height="200px" width="full" borderRadius="lg" />
-    <SkeletonText noOfLines={2} spacing="2" width="60%" />
-  </VStack>
-);
-
-const StatsSkeleton: React.FC = () => (
-  <SimpleGrid columns={{ base: 1, md: 2, lg: 4 }} spacing={6}>
-    {Array.from({ length: 4 }).map((_, i) => (
-      <Box key={i} p={6} bg="white" borderRadius="xl" boxShadow="sm">
-        <Skeleton height="20px" width="50%" mb={3} />
-        <Skeleton height="30px" width="70%" mb={2} />
-        <Skeleton height="15px" width="40%" />
-      </Box>
-    ))}
-  </SimpleGrid>
-);
-
-// Enhanced badge variant function
-const getBadgeVariant = (
-  type: string
-): { colorScheme: string; variant: string } => {
-  const variants: Record<string, { colorScheme: string; variant: string }> = {
-    [CertificateStatus.APPROVED]: { colorScheme: "green", variant: "subtle" },
-    [CertificateStatus.REJECTED]: { colorScheme: "red", variant: "subtle" },
-    [CertificateStatus.PENDING]: { colorScheme: "yellow", variant: "subtle" },
-    [CertificateType.EXTERNAL]: { colorScheme: "purple", variant: "subtle" },
-    [CertificateType.INTERNAL]: { colorScheme: "blue", variant: "subtle" },
-    [CertificateLevel.BEGINNER]: { colorScheme: "teal", variant: "subtle" },
-    [CertificateLevel.INTERMEDIATE]: {
-      colorScheme: "orange",
-      variant: "subtle",
-    },
-    [CertificateLevel.ADVANCED]: { colorScheme: "red", variant: "subtle" },
-  };
-  return (
-    variants[type.toLowerCase()] || { colorScheme: "gray", variant: "subtle" }
-  );
-};
-
-// Get status icon based on certificate status
-const getStatusIcon = (status: string) => {
-  switch (status) {
-    case CertificateStatus.APPROVED:
-      return CheckCircle;
-    case CertificateStatus.REJECTED:
-      return XCircle;
-    case CertificateStatus.PENDING:
-    default:
-      return AlertCircle;
-  }
-};
-
-// Main Dashboard Component
-export default function Dashboard(): JSX.Element {
-  // State management with proper typing
-  const [dashboardData, setDashboardData] = useState<DashboardData | null>(
-    null
-  );
-  const [selectedHouse, setSelectedHouse] = useState<string>("");
-  const [houseMonthlyData, setHouseMonthlyData] = useState<ChartDataPoint[]>(
-    []
-  );
-  const [loading, setLoading] = useState<boolean>(true);
-  const [error, setError] = useState<string>("");
-  const [refreshing, setRefreshing] = useState<boolean>(false);
-
-  // Hooks
+export default function AdminHome() {
+  const [data, setData] = useState<DashboardResponse | null>(null);
+  const [loading, setLoading] = useState(true);
+  const [refreshing, setRefreshing] = useState(false);
+  const [error, setError] = useState("");
   const axios = useAxios();
+  const navigate = useNavigate();
   const toast = useToast();
 
-  // Color mode values
-  const bgColor = useColorModeValue("gray.50", "gray.900");
-  const cardBg = useColorModeValue("white", "gray.800");
+  const pageBg = useColorModeValue("gray.50", "gray.950");
+  const cardBg = useColorModeValue("white", "gray.900");
   const borderColor = useColorModeValue("gray.200", "gray.700");
+  const muted = useColorModeValue("gray.600", "gray.400");
+  const gridStroke = useColorModeValue("#e2e8f0", "#2d3748");
+  const rowHoverBg = useColorModeValue("gray.50", "gray.800");
 
-  // Memoized calculations
-  const housePointsData: HousePointsData[] = useMemo(() => {
-    if (!dashboardData?.houses) return [];
-
-    const totalPoints = dashboardData.houses.reduce(
-      (sum, house) =>
-        sum +
-        (house.points?.reduce((houseSum, p) => houseSum + p.points, 0) || 0),
-      0
-    );
-
-    return dashboardData.houses
-      .map((house, index) => {
-        const points = house.points?.reduce((sum, p) => sum + p.points, 0) || 0;
-        const members = house.members?.length || 0;
-        return {
-          name: house.name,
-          points,
-          color:
-            house.color ||
-            CONFIG.CHART.HOUSE_COLORS[index % CONFIG.CHART.HOUSE_COLORS.length],
-          percentage: totalPoints > 0 ? (points / totalPoints) * 100 : 0,
-          members,
-          avgPoints: members > 0 ? points / members : 0,
-        };
-      })
-      .sort((a, b) => b.points - a.points);
-  }, [dashboardData?.houses]);
-
-  const certificateStats = useMemo(() => {
-    if (!dashboardData?.certificates)
-      return { approved: 0, pending: 0, rejected: 0, total: 0 };
-
-    return dashboardData.certificates.reduce(
-      (acc, cert) => {
-        acc[cert.status as keyof Omit<typeof acc, "total">]++;
-        acc.total++;
-        return acc;
-      },
-      { approved: 0, pending: 0, rejected: 0, total: 0 }
-    );
-  }, [dashboardData?.certificates]);
-
-  // API functions
-  const fetchDashboardData = useCallback(
-    async (showRefreshToast = false) => {
-      if (showRefreshToast) setRefreshing(true);
-      else setLoading(true);
-
+  const fetchDashboard = useCallback(
+    async (refresh = false) => {
+      refresh ? setRefreshing(true) : setLoading(true);
       try {
         const response = await axios.get("/dashboard/admin");
-        const data = response.data.data;
-
-        setDashboardData(data);
-
-        if (data.houses?.length && !selectedHouse) {
-          const firstHouseId = data.houses[0]._id;
-          setSelectedHouse(firstHouseId);
-
-          const firstHouse = data.houses.find(
-            (h: House) => h._id === firstHouseId
-          );
-          if (firstHouse?.points) {
-            setHouseMonthlyData(
-              generateMonthlyPoints(firstHouse.points as Point[])
-            );
-          }
-        }
-
+        setData(response.data.data);
         setError("");
-
-        if (showRefreshToast) {
+        if (refresh) {
           toast({
-            title: "Dashboard Updated",
-            description: "Data has been refreshed successfully",
+            title: "Dashboard refreshed",
             status: "success",
-            duration: CONFIG.TOAST.DURATION.SUCCESS,
+            duration: 1800,
             isClosable: true,
-            position: CONFIG.TOAST.POSITION,
           });
         }
-      } catch (error: any) {
-        const errorMessage =
-          error.response?.data?.message || "Failed to load dashboard data";
-        setError(errorMessage);
-
+      } catch (err: any) {
+        const message = err.response?.data?.message || "Could not load dashboard data";
+        setError(message);
         toast({
-          title: "Error Loading Dashboard",
-          description: errorMessage,
+          title: "Dashboard unavailable",
+          description: message,
           status: "error",
-          duration: CONFIG.TOAST.DURATION.ERROR,
+          duration: 5000,
           isClosable: true,
-          position: CONFIG.TOAST.POSITION,
         });
       } finally {
         setLoading(false);
         setRefreshing(false);
       }
     },
-    [axios, toast, selectedHouse]
+    [axios, toast]
   );
 
-  // Effects
   useEffect(() => {
-    fetchDashboardData();
+    fetchDashboard();
   }, []);
 
-  useEffect(() => {
-    if (selectedHouse && dashboardData?.houses) {
-      const house = dashboardData.houses.find((h) => h._id === selectedHouse);
-      if (house?.points) {
-        setHouseMonthlyData(generateMonthlyPoints(house.points));
-      }
-    }
-  }, [selectedHouse, dashboardData?.houses]);
+  const lifecycleData = useMemo(() => {
+    if (!data) return [];
+    return Object.entries(data.enterprise.lifecycleCounts).map(([state, count]) => ({
+      state: lifecycleLabels[state as LifecycleState],
+      count,
+    }));
+  }, [data]);
 
-  // Event handlers
-  const handleHouseChange = useCallback((houseId: string) => {
-    setSelectedHouse(houseId);
-  }, []);
+  const storageData = useMemo(() => {
+    if (!data) return [];
+    return data.enterprise.storage.byPurpose
+      .map((item) => ({
+        purpose: item.purpose
+          .split("-")
+          .map((part) => part.charAt(0).toUpperCase() + part.slice(1))
+          .join(" "),
+        bytes: item.bytes,
+      }))
+      .sort((a, b) => b.bytes - a.bytes)
+      .slice(0, 6);
+  }, [data]);
 
-  const handleRefresh = useCallback(() => {
-    fetchDashboardData(true);
-  }, [fetchDashboardData]);
+  if (loading) return <DashboardSkeleton />;
 
-  // Helper function to determine arrow direction
-  const getStatArrowType = (current: number, threshold: number) => {
-    return current > threshold ? "increase" : "decrease";
-  };
-
-  // Loading state
-  if (loading) {
+  if (error && !data) {
     return (
-      <Box p={8}>
-        <VStack spacing={6} align="stretch">
+      <Box p={{ base: 4, md: 8 }} bg={pageBg} minH="100vh">
+        <Alert status="error" borderRadius="lg" alignItems="start">
+          <AlertIcon />
           <Box>
-            <Skeleton height="40px" width="300px" mb={4} />
-            <Skeleton height="20px" width="500px" />
+            <AlertTitle>Dashboard failed to load</AlertTitle>
+            <AlertDescription>{error}</AlertDescription>
+            <Button mt={4} leftIcon={<RefreshCw size={16} />} onClick={() => fetchDashboard()}>
+              Retry
+            </Button>
           </Box>
-          <StatsSkeleton />
-          <SimpleGrid columns={{ base: 1, lg: 2 }} spacing={6}>
-            <ChartSkeleton />
-            <ChartSkeleton />
-          </SimpleGrid>
-          <ChartSkeleton />
-        </VStack>
-      </Box>
-    );
-  }
-
-  // Error state
-  if (error && !dashboardData) {
-    return (
-      <Box p={8}>
-        <Alert
-          status="error"
-          variant="subtle"
-          flexDirection="column"
-          alignItems="center"
-          justifyContent="center"
-          textAlign="center"
-          height="400px"
-          borderRadius="xl"
-        >
-          <AlertIcon boxSize="40px" mr={0} />
-          <AlertTitle mt={4} mb={1} fontSize="lg">
-            Failed to load dashboard!
-          </AlertTitle>
-          <AlertDescription maxWidth="sm" mb={4}>
-            {error}
-          </AlertDescription>
-          <Button
-            colorScheme="red"
-            variant="outline"
-            onClick={() => fetchDashboardData()}
-            leftIcon={<RefreshCw size={16} />}
-          >
-            Try Again
-          </Button>
         </Alert>
       </Box>
     );
   }
 
+  const enterprise = data?.enterprise;
+
   return (
-    <Box bg={bgColor} minH="100vh">
-      <Box p={8}>
-        <VStack spacing={6} align="stretch">
-          {/* Header */}
-          <Flex
-            justify="space-between"
-            align={{ base: "start", md: "center" }}
-            direction={{ base: "column", md: "row" }}
-            gap={4}
-          >
+    <Box bg={pageBg} minH="100vh">
+      <Box p={{ base: 4, md: 8 }}>
+        <VStack align="stretch" spacing={6}>
+          <Flex justify="space-between" align={{ base: "start", md: "center" }} gap={4} direction={{ base: "column", md: "row" }}>
             <Box>
-              <Heading size="lg" mb={2}>
-                Admin Dashboard
-              </Heading>
-              <Text color="gray.600" fontSize="md">
-                Welcome back! Here's what's happening with your platform.
+              <HStack spacing={3} mb={2}>
+                <Badge colorScheme="blue" borderRadius="full" px={3} py={1}>
+                  Enterprise CLM
+                </Badge>
+                <Text color={muted} fontSize="sm">
+                  Real-time operations
+                </Text>
+              </HStack>
+              <Heading size="lg">Certificate lifecycle command center</Heading>
+              <Text color={muted} mt={2} maxW="760px">
+                Monitor certificate issuance, review queues, verification health, storage usage, tenants, and user operations from live platform data.
               </Text>
             </Box>
-
-            <Button
-              leftIcon={<RefreshCw size={16} />}
-              colorScheme="blue"
-              size="md"
-              borderRadius="lg"
-              isLoading={refreshing}
-              loadingText="Refreshing..."
-              onClick={handleRefresh}
-            >
-              Refresh
-            </Button>
+            <HStack>
+              <Button leftIcon={<UploadCloud size={16} />} colorScheme="blue" onClick={() => navigate("/admin/certificates")}>
+                Review certificates
+              </Button>
+              <Button leftIcon={<RefreshCw size={16} />} variant="outline" isLoading={refreshing} onClick={() => fetchDashboard(true)}>
+                Refresh
+              </Button>
+            </HStack>
           </Flex>
 
-          {/* Stats Overview */}
-          <SimpleGrid columns={{ base: 1, sm: 2, lg: 4 }} spacing={6}>
-            <Card
-              bg={cardBg}
-              borderRadius="xl"
-              border="1px"
-              borderColor={borderColor}
-              _hover={{ transform: "translateY(-2px)", boxShadow: "lg" }}
-              transition="all 0.2s"
-            >
-              <CardBody>
-                <Stat>
-                  <Flex justify="space-between" align="center" mb={2}>
-                    <StatLabel fontSize="sm" color="gray.600">
-                      Total Houses
-                    </StatLabel>
-                    <Icon as={Building2} color="blue.500" boxSize={5} />
-                  </Flex>
-                  <StatNumber fontSize="2xl" fontWeight="700">
-                    {dashboardData?.houses?.length || 0}
-                  </StatNumber>
-                  <StatHelpText mb={0}>
-                    <StatArrow type="increase" />
-                    Active competitions
-                  </StatHelpText>
-                </Stat>
-              </CardBody>
-            </Card>
+          <Grid templateColumns={{ base: "1fr", md: "repeat(2, 1fr)", xl: "repeat(4, 1fr)" }} gap={4}>
+            <MetricCard
+              icon={FileCheck2}
+              label="Certificates"
+              value={formatNumber(enterprise?.summary.certificates || 0)}
+              help={`${formatNumber(enterprise?.summary.issuedCertificates || 0)} issued or verified`}
+            />
+            <MetricCard
+              icon={Clock3}
+              label="Pending work"
+              value={formatNumber(enterprise?.summary.pendingReviews || 0)}
+              help="Review and approval queue"
+            />
+            <MetricCard
+              icon={ShieldCheck}
+              label="Verification rate"
+              value={`${enterprise?.summary.verificationRate || 0}%`}
+              help={`${enterprise?.summary.revocationRate || 0}% revocation rate`}
+            />
+            <MetricCard
+              icon={Database}
+              label="Managed storage"
+              value={formatBytes(enterprise?.summary.storageBytes || 0)}
+              help={`${formatNumber(enterprise?.storage.objectCount || 0)} stored objects`}
+            />
+          </Grid>
 
-            <Card
-              bg={cardBg}
-              borderRadius="xl"
-              border="1px"
-              borderColor={borderColor}
-              _hover={{ transform: "translateY(-2px)", boxShadow: "lg" }}
-              transition="all 0.2s"
-            >
-              <CardBody>
-                <Stat>
-                  <Flex justify="space-between" align="center" mb={2}>
-                    <StatLabel fontSize="sm" color="gray.600">
-                      Total Certificates
-                    </StatLabel>
-                    <Icon as={Award} color="green.500" boxSize={5} />
-                  </Flex>
-                  <StatNumber fontSize="2xl" fontWeight="700">
-                    {certificateStats.total}
-                  </StatNumber>
-                  <StatHelpText mb={0}>
-                    <StatArrow type="increase" />
-                    {certificateStats.approved} approved
-                  </StatHelpText>
-                </Stat>
-              </CardBody>
-            </Card>
-
-            <Card
-              bg={cardBg}
-              borderRadius="xl"
-              border="1px"
-              borderColor={borderColor}
-              _hover={{ transform: "translateY(-2px)", boxShadow: "lg" }}
-              transition="all 0.2s"
-            >
-              <CardBody>
-                <Stat>
-                  <Flex justify="space-between" align="center" mb={2}>
-                    <StatLabel fontSize="sm" color="gray.600">
-                      Pending Reviews
-                    </StatLabel>
-                    <Icon as={Clock} color="orange.500" boxSize={5} />
-                  </Flex>
-                  <StatNumber fontSize="2xl" fontWeight="700">
-                    {certificateStats.pending}
-                  </StatNumber>
-                  <StatHelpText mb={0}>
-                    <StatArrow
-                      type={getStatArrowType(
-                        certificateStats.pending,
-                        CONFIG.THRESHOLDS.PENDING_ALERT
-                      )}
-                    />
-                    Needs attention
-                  </StatHelpText>
-                </Stat>
-              </CardBody>
-            </Card>
-
-            <Card
-              bg={cardBg}
-              borderRadius="xl"
-              border="1px"
-              borderColor={borderColor}
-              _hover={{ transform: "translateY(-2px)", boxShadow: "lg" }}
-              transition="all 0.2s"
-            >
-              <CardBody>
-                <Stat>
-                  <Flex justify="space-between" align="center" mb={2}>
-                    <StatLabel fontSize="sm" color="gray.600">
-                      Total Points
-                    </StatLabel>
-                    <Icon as={Zap} color="purple.500" boxSize={5} />
-                  </Flex>
-                  <StatNumber fontSize="2xl" fontWeight="700">
-                    {formatNumber(
-                      housePointsData.reduce(
-                        (sum, house) => sum + house.points,
-                        0
-                      )
-                    )}
-                  </StatNumber>
-                  <StatHelpText mb={0}>
-                    <StatArrow type="increase" />
-                    Across all houses
-                  </StatHelpText>
-                </Stat>
-              </CardBody>
-            </Card>
-          </SimpleGrid>
-
-          {/* Charts Section */}
-          <SimpleGrid columns={{ base: 1, xl: 2 }} spacing={6}>
-            {/* House Points Distribution */}
-            <Card
-              bg={cardBg}
-              borderRadius="xl"
-              border="1px"
-              borderColor={borderColor}
-            >
+          <Grid templateColumns={{ base: "1fr", xl: "1.45fr .8fr" }} gap={4}>
+            <Card bg={cardBg} border="1px solid" borderColor={borderColor} borderRadius="lg">
               <CardHeader>
-                <VStack align="start" spacing={1}>
-                  <Heading size="md">House Performance</Heading>
-                  <Text fontSize="sm" color="gray.600">
-                    Points distribution across houses
-                  </Text>
-                </VStack>
-              </CardHeader>
-              <CardBody pt={0}>
-                {housePointsData.length > 0 ? (
-                  <Box h="350px">
-                    <ResponsiveContainer width="100%" height="100%">
-                      <BarChart
-                        data={housePointsData}
-                        margin={{ top: 20, right: 30, left: 20, bottom: 5 }}
-                      >
-                        <CartesianGrid strokeDasharray="3 3" stroke="#f0f0f0" />
-                        <XAxis
-                          dataKey="name"
-                          tick={{ fontSize: 12 }}
-                          angle={-45}
-                          textAnchor="end"
-                          height={60}
-                        />
-                        <YAxis tick={{ fontSize: 12 }} />
-                        <Tooltip content={<CustomTooltip type="bar" />} />
-                        <Bar
-                          dataKey="points"
-                          fill={CONFIG.CHART.COLORS.primary}
-                          radius={[8, 8, 0, 0]}
-                          name="Points"
-                        />
-                      </BarChart>
-                    </ResponsiveContainer>
+                <Flex justify="space-between" align="center">
+                  <Box>
+                    <Heading size="md">Issuance and verification trend</Heading>
+                    <Text color={muted} fontSize="sm">
+                      Submitted, issued, and verified certificates over the last six months.
+                    </Text>
                   </Box>
-                ) : (
-                  <VStack spacing={4} py={16}>
-                    <Icon as={BarChart3} boxSize={12} color="gray.400" />
-                    <Text color="gray.500" textAlign="center">
-                      No house data available
-                    </Text>
-                  </VStack>
-                )}
-              </CardBody>
-            </Card>
-
-            {/* House Progress Over Time */}
-            <Card
-              bg={cardBg}
-              borderRadius="xl"
-              border="1px"
-              borderColor={borderColor}
-            >
-              <CardHeader>
-                <Flex justify="space-between" align="center" mb={4}>
-                  <VStack align="start" spacing={1}>
-                    <Heading size="md">House Progress</Heading>
-                    <Text fontSize="sm" color="gray.600">
-                      Monthly performance trends
-                    </Text>
-                  </VStack>
-                  <Select
-                    value={selectedHouse}
-                    onChange={(e) => handleHouseChange(e.target.value)}
-                    placeholder="Select House"
-                    maxW="200px"
-                    borderRadius="lg"
-                    border="2px"
-                    borderColor={borderColor}
-                  >
-                    {dashboardData?.houses.map((house) => (
-                      <option key={house._id} value={house._id}>
-                        {house.name}
-                      </option>
-                    ))}
-                  </Select>
+                  <Icon as={BarChart3} color="blue.500" />
                 </Flex>
               </CardHeader>
-              <CardBody pt={0}>
-                {houseMonthlyData.length > 0 ? (
-                  <Box h="350px">
-                    <ResponsiveContainer width="100%" height="100%">
-                      <AreaChart
-                        data={houseMonthlyData}
-                        margin={{ top: 20, right: 30, left: 20, bottom: 5 }}
-                      >
-                        <defs>
-                          <linearGradient
-                            id="colorPoints"
-                            x1="0"
-                            y1="0"
-                            x2="0"
-                            y2="1"
-                          >
-                            <stop
-                              offset="5%"
-                              stopColor={CONFIG.CHART.COLORS.primary}
-                              stopOpacity={0.3}
-                            />
-                            <stop
-                              offset="95%"
-                              stopColor={CONFIG.CHART.COLORS.primary}
-                              stopOpacity={0}
-                            />
-                          </linearGradient>
-                        </defs>
-                        <CartesianGrid strokeDasharray="3 3" stroke="#f0f0f0" />
-                        <XAxis
-                          dataKey="month"
-                          tick={{ fontSize: 12 }}
-                          angle={-45}
-                          textAnchor="end"
-                          height={60}
-                        />
-                        <YAxis tick={{ fontSize: 12 }} />
-                        <Tooltip content={<CustomTooltip type="line" />} />
-                        <Area
-                          type="monotone"
-                          dataKey="points"
-                          stroke={CONFIG.CHART.COLORS.primary}
-                          strokeWidth={3}
-                          fill="url(#colorPoints)"
-                          name="Points"
-                        />
-                      </AreaChart>
-                    </ResponsiveContainer>
-                  </Box>
+              <CardBody h="320px">
+                <ResponsiveContainer width="100%" height="100%">
+                  <AreaChart data={enterprise?.monthly || []}>
+                    <CartesianGrid strokeDasharray="3 3" stroke={gridStroke} />
+                    <XAxis dataKey="month" fontSize={12} />
+                    <YAxis fontSize={12} />
+                    <Tooltip />
+                    <Area type="monotone" dataKey="submitted" stroke="#718096" fill="#718096" fillOpacity={0.08} name="Submitted" />
+                    <Area type="monotone" dataKey="issued" stroke="#3182ce" fill="#3182ce" fillOpacity={0.14} name="Issued" />
+                    <Area type="monotone" dataKey="verified" stroke="#38a169" fill="#38a169" fillOpacity={0.16} name="Verified" />
+                  </AreaChart>
+                </ResponsiveContainer>
+              </CardBody>
+            </Card>
+
+            <Card bg={cardBg} border="1px solid" borderColor={borderColor} borderRadius="lg">
+              <CardHeader>
+                <Heading size="md">Lifecycle queue</Heading>
+                <Text color={muted} fontSize="sm">
+                  Certificates grouped by enterprise lifecycle state.
+                </Text>
+              </CardHeader>
+              <CardBody>
+                <VStack align="stretch" spacing={3}>
+                  {(Object.keys(lifecycleLabels) as LifecycleState[]).map((state) => {
+                    const StateIcon = lifecycleIcons[state];
+                    return (
+                      <Flex key={state} align="center" justify="space-between" border="1px solid" borderColor={borderColor} borderRadius="md" p={3}>
+                        <HStack>
+                          <Icon as={StateIcon} color={`${lifecycleColors[state]}.500`} />
+                          <Text fontWeight="600">{lifecycleLabels[state]}</Text>
+                        </HStack>
+                        <Badge colorScheme={lifecycleColors[state]} borderRadius="full" px={3}>
+                          {formatNumber(enterprise?.lifecycleCounts[state] || 0)}
+                        </Badge>
+                      </Flex>
+                    );
+                  })}
+                </VStack>
+              </CardBody>
+            </Card>
+          </Grid>
+
+          <Grid templateColumns={{ base: "1fr", xl: "1fr 1fr" }} gap={4}>
+            <Card bg={cardBg} border="1px solid" borderColor={borderColor} borderRadius="lg">
+              <CardHeader>
+                <Heading size="md">Storage by purpose</Heading>
+                <Text color={muted} fontSize="sm">
+                  Actual R2-backed object usage grouped by platform purpose.
+                </Text>
+              </CardHeader>
+              <CardBody h="300px">
+                {storageData.length ? (
+                  <ResponsiveContainer width="100%" height="100%">
+                    <BarChart data={storageData} layout="vertical" margin={{ left: 32 }}>
+                      <CartesianGrid strokeDasharray="3 3" stroke={gridStroke} />
+                      <XAxis type="number" tickFormatter={formatBytes} fontSize={12} />
+                      <YAxis type="category" dataKey="purpose" fontSize={12} width={132} />
+                      <Tooltip formatter={(value) => formatBytes(Number(value))} />
+                      <Bar dataKey="bytes" fill="#3182ce" radius={[0, 6, 6, 0]} />
+                    </BarChart>
+                  </ResponsiveContainer>
                 ) : (
-                  <VStack spacing={4} py={16}>
-                    <Icon as={Activity} boxSize={12} color="gray.400" />
-                    <Text color="gray.500" textAlign="center">
-                      No trend data available
-                    </Text>
+                  <VStack h="100%" justify="center" color={muted}>
+                    <Database />
+                    <Text>No stored objects yet</Text>
                   </VStack>
                 )}
               </CardBody>
             </Card>
-          </SimpleGrid>
 
-          {/* Certificates Table */}
-          <Card
-            bg={cardBg}
-            borderRadius="xl"
-            border="1px"
-            borderColor={borderColor}
-          >
+            <Card bg={cardBg} border="1px solid" borderColor={borderColor} borderRadius="lg">
+              <CardHeader>
+                <Heading size="md">Tenant and access overview</Heading>
+                <Text color={muted} fontSize="sm">
+                  Current organizations, members, notifications, and program signals.
+                </Text>
+              </CardHeader>
+              <CardBody>
+                <Grid templateColumns={{ base: "1fr", md: "repeat(2, 1fr)" }} gap={3}>
+                  <MetricCard icon={Building2} label="Organizations" value={formatNumber(enterprise?.summary.tenants || 0)} help={`${data?.houses.length || 0} active units`} />
+                  <MetricCard icon={UsersRound} label="Users" value={formatNumber(enterprise?.summary.totalUsers || 0)} help={`${enterprise?.userCounts.admins || 0} admins, ${enterprise?.userCounts.faculty || 0} faculty`} />
+                  <MetricCard icon={Activity} label="Programs" value={formatNumber(enterprise?.summary.events || 0)} help="Events and training programs" />
+                  <MetricCard icon={CheckCircle2} label="Notifications" value={formatNumber(enterprise?.summary.activeNotifications || 0)} help="Active platform notices" />
+                </Grid>
+              </CardBody>
+            </Card>
+          </Grid>
+
+          <Card bg={cardBg} border="1px solid" borderColor={borderColor} borderRadius="lg">
             <CardHeader>
-              <Flex justify="space-between" align="center">
-                <VStack align="start" spacing={1}>
-                  <Heading size="md">Recent Certifications</Heading>
-                  <Text fontSize="sm" color="gray.600">
-                    Latest certificate submissions and approvals
+              <Flex justify="space-between" align="center" gap={4}>
+                <Box>
+                  <Heading size="md">Recent certificate activity</Heading>
+                  <Text color={muted} fontSize="sm">
+                    Latest lifecycle changes and submissions across the platform.
                   </Text>
-                </VStack>
-                {(dashboardData?.certificates?.length || 0) >
-                  CONFIG.CHART.TABLE_PAGE_SIZE && (
-                  <Button
-                    rightIcon={<ArrowUpRight size={16} />}
-                    variant="outline"
-                    size="sm"
-                    borderRadius="lg"
-                    onClick={() => console.log("Navigate to all certificates")}
-                  >
-                    View All
-                  </Button>
-                )}
+                </Box>
+                <Button variant="outline" onClick={() => navigate("/admin/certificates")}>
+                  Open registry
+                </Button>
               </Flex>
             </CardHeader>
             <CardBody pt={0}>
-              {dashboardData?.certificates?.length ? (
+              {enterprise?.recentActivity.length ? (
                 <Box overflowX="auto">
-                  <Table variant="simple" size="md">
+                  <Table>
                     <Thead>
                       <Tr>
-                        <Th borderColor={borderColor} py={4}>
-                          Certificate
-                        </Th>
-                        <Th borderColor={borderColor} py={4}>
-                          Organization
-                        </Th>
-                        <Th borderColor={borderColor} py={4}>
-                          Issue Date
-                        </Th>
-                        <Th borderColor={borderColor} py={4}>
-                          Type
-                        </Th>
-                        <Th borderColor={borderColor} py={4}>
-                          Level
-                        </Th>
-                        <Th borderColor={borderColor} py={4}>
-                          Status
-                        </Th>
-              
+                        <Th>Certificate</Th>
+                        <Th>Recipient</Th>
+                        <Th>Organization</Th>
+                        <Th>Lifecycle</Th>
+                        <Th>Status</Th>
+                        <Th>Updated</Th>
                       </Tr>
                     </Thead>
                     <Tbody>
-                      {dashboardData.certificates
-                        .slice(0, CONFIG.CHART.TABLE_PAGE_SIZE)
-                        .map((cert) => {
-                          const statusVariant = getBadgeVariant(cert.status);
-                          const typeVariant = getBadgeVariant(cert.type);
-                          const levelVariant = getBadgeVariant(cert.level);
-                          const StatusIcon = getStatusIcon(cert.status);
-
-                          return (
-                            <Tr
-                              key={cert._id}
-                              _hover={{
-                                bg: useColorModeValue("gray.50", "gray.700"),
-                              }}
-                            >
-                              <Td borderColor={borderColor} py={4}>
-                                <HStack spacing={3}>
-                                  <Box
-                                    p={2}
-                                    borderRadius="lg"
-                                    bg={useColorModeValue(
-                                      "blue.50",
-                                      "blue.900/20"
-                                    )}
-                                    color="blue.500"
-                                  >
-                                    <Award size={16} />
-                                  </Box>
-                                  <VStack align="start" spacing={0}>
-                                    <Text fontWeight="600" fontSize="sm">
-                                      {cert.name}
-                                    </Text>
-                                    <Text fontSize="xs" color="gray.500">
-                                      ID: {cert._id?.slice(-6)}
-                                    </Text>
-                                  </VStack>
-                                </HStack>
-                              </Td>
-                              <Td borderColor={borderColor} py={4}>
-                                <HStack spacing={2}>
-                                  <Icon
-                                    as={Building2}
-                                    color="gray.500"
-                                    boxSize={4}
-                                  />
-                                  <Text fontSize="sm">
-                                    {cert.issuingOrganization}
-                                  </Text>
-                                </HStack>
-                              </Td>
-                              <Td borderColor={borderColor} py={4}>
-                                <HStack spacing={2}>
-                                  <Icon
-                                    as={Calendar}
-                                    color="gray.500"
-                                    boxSize={4}
-                                  />
-                                  <Text fontSize="sm">
-                                    {cert.issueDate.month} {cert.issueDate.year}
-                                  </Text>
-                                </HStack>
-                              </Td>
-                              <Td borderColor={borderColor} py={4}>
-                                <Badge
-                                  colorScheme={typeVariant.colorScheme}
-                                  variant={typeVariant.variant}
-                                  borderRadius="full"
-                                  px={3}
-                                  py={1}
-                                  fontSize="xs"
-                                  fontWeight="600"
-                                >
-                                  {cert.type}
-                                </Badge>
-                              </Td>
-                              <Td borderColor={borderColor} py={4}>
-                                <Badge
-                                  colorScheme={levelVariant.colorScheme}
-                                  variant={levelVariant.variant}
-                                  borderRadius="full"
-                                  px={3}
-                                  py={1}
-                                  fontSize="xs"
-                                  fontWeight="600"
-                                >
-                                  {cert.level}
-                                </Badge>
-                              </Td>
-                              <Td borderColor={borderColor} py={4}>
-                                <Badge
-                                  colorScheme={statusVariant.colorScheme}
-                                  variant={statusVariant.variant}
-                                  borderRadius="full"
-                                  px={3}
-                                  py={1}
-                                  fontSize="xs"
-                                  fontWeight="600"
-                                >
-                                  <HStack spacing={1}>
-                                    <Icon as={StatusIcon} boxSize={3} />
-                                    <Text>{cert.status}</Text>
-                                  </HStack>
-                                </Badge>
-                              </Td>
-                            </Tr>
-                          );
-                        })}
+                      {enterprise.recentActivity.map((item) => (
+                        <Tr key={item.id} _hover={{ bg: rowHoverBg }}>
+                          <Td fontWeight="600">{item.title}</Td>
+                          <Td>{item.actor}</Td>
+                          <Td>{item.organization}</Td>
+                          <Td>
+                            <Badge colorScheme={lifecycleColors[item.lifecycleState]} borderRadius="full">
+                              {lifecycleLabels[item.lifecycleState]}
+                            </Badge>
+                          </Td>
+                          <Td textTransform="capitalize">{item.status}</Td>
+                          <Td color={muted}>{formatDate(item.occurredAt)}</Td>
+                        </Tr>
+                      ))}
                     </Tbody>
                   </Table>
                 </Box>
               ) : (
-                <VStack spacing={6} py={16}>
-                  <Icon as={Award} boxSize={16} color="gray.400" />
-                  <VStack spacing={2}>
-                    <Text fontSize="lg" fontWeight="600" color="gray.500">
-                      No certificates yet
-                    </Text>
-                    <Text
-                      fontSize="sm"
-                      color="gray.400"
-                      textAlign="center"
-                      maxW="400px"
-                    >
-                      When users submit certificates for verification, they'll
-                      appear here for review.
-                    </Text>
-                  </VStack>
+                <VStack py={12} color={muted}>
+                  <FileCheck2 />
+                  <Text>No certificate activity yet</Text>
                 </VStack>
               )}
             </CardBody>
           </Card>
+
+          <Grid templateColumns={{ base: "1fr", md: "repeat(3, 1fr)" }} gap={4}>
+            {lifecycleData.slice(0, 3).map((item) => (
+              <GridItem key={item.state}>
+                <Card bg={cardBg} border="1px solid" borderColor={borderColor} borderRadius="lg">
+                  <CardBody>
+                    <Text color={muted} fontSize="sm">
+                      {item.state}
+                    </Text>
+                    <Heading size="lg">{formatNumber(item.count)}</Heading>
+                  </CardBody>
+                </Card>
+              </GridItem>
+            ))}
+          </Grid>
         </VStack>
       </Box>
     </Box>

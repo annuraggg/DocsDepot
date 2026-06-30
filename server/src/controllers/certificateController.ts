@@ -1,4 +1,5 @@
 import { ObjectId } from "mongodb";
+import crypto from "node:crypto";
 import Certificate from "../models/Certificate.js";
 import { sendSuccess, sendError } from "../utils/sendResponse.js";
 import type { Context } from "hono";
@@ -15,6 +16,7 @@ import {
   tryDeleteObject,
   uploadObject,
 } from "../services/storage/objectStorage.js";
+import { recordAuditEvent } from "../services/audit/auditService.js";
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -23,6 +25,14 @@ const __dirname = path.dirname(__filename);
 type CertificateType = "external" | "internal" | "event";
 type CertificateLevel = "beginner" | "intermediate" | "advanced" | "department";
 type UploadType = "url" | "print" | "file";
+type LifecycleState =
+  | "draft"
+  | "review"
+  | "approval"
+  | "issued"
+  | "verified"
+  | "revoked"
+  | "archived";
 
 // Ensure certificates directory exists
 const certificatesPath = path.join(__dirname, "..", "certificates");
@@ -46,6 +56,31 @@ const ALLOWED_TYPES = [
   "image/jpg",
 ];
 const MAX_FILE_SIZE = 25 * 1024 * 1024; // 25MB
+
+const lifecycleStates: LifecycleState[] = [
+  "draft",
+  "review",
+  "approval",
+  "issued",
+  "verified",
+  "revoked",
+  "archived",
+];
+
+const terminalLifecycleStates = new Set<LifecycleState>([
+  "verified",
+  "revoked",
+  "archived",
+]);
+
+const generateVerificationCode = () =>
+  `DD-${crypto.randomUUID().replace(/-/g, "").slice(0, 12).toUpperCase()}`;
+
+const getLifecycleStateFromStatus = (status?: string): LifecycleState => {
+  if (status === "approved") return "issued";
+  if (status === "rejected") return "revoked";
+  return "review";
+};
 
 const getCertificates = async (c: Context) => {
   try {
@@ -160,6 +195,7 @@ const createCertificate = async (c: Context) => {
       uploadType: formData.uploadType as UploadType,
       url: formData.url || "",
       status: "pending",
+      lifecycleState: "review",
       comments: [],
       xp: 0,
     });
@@ -313,6 +349,7 @@ const updateCertificate = async (c: Context) => {
 
     certificate.url = url || "";
     certificate.status = "pending";
+    certificate.lifecycleState = "review";
     await certificate.save();
 
     return sendSuccess(c, 200, "Certificate updated successfully", certificate);
@@ -623,6 +660,10 @@ const acceptCertificate = async (c: Context) => {
     }
 
     certificate.status = "approved";
+    certificate.lifecycleState = "issued";
+    certificate.issuedAt = certificate.issuedAt || new Date();
+    certificate.verificationCode =
+      certificate.verificationCode || generateVerificationCode();
 
     if (user?.role === "S") {
       certificate.earnedXp = 10;
@@ -640,6 +681,17 @@ const acceptCertificate = async (c: Context) => {
     }
 
     await certificate.save();
+    await recordAuditEvent(c, {
+      action: "certificate.issued",
+      entityType: "certificate",
+      entityId: certificate._id.toString(),
+      summary: `Issued certificate ${certificate.name}`,
+      metadata: {
+        status: certificate.status,
+        lifecycleState: certificate.lifecycleState,
+        verificationCode: certificate.verificationCode,
+      },
+    });
 
     return sendSuccess(
       c,
@@ -661,7 +713,19 @@ const rejectCertificate = async (c: Context) => {
     }
 
     certificate.status = "rejected";
+    certificate.lifecycleState = "revoked";
+    certificate.revokedAt = certificate.revokedAt || new Date();
     await certificate.save();
+    await recordAuditEvent(c, {
+      action: "certificate.revoked",
+      entityType: "certificate",
+      entityId: certificate._id.toString(),
+      summary: `Rejected certificate ${certificate.name}`,
+      metadata: {
+        status: certificate.status,
+        lifecycleState: certificate.lifecycleState,
+      },
+    });
 
     return sendSuccess(
       c,
@@ -671,6 +735,136 @@ const rejectCertificate = async (c: Context) => {
     );
   } catch (error) {
     return sendError(c, 500, "Error rejecting certificate", error);
+  }
+};
+
+const transitionCertificateLifecycle = async (c: Context) => {
+  try {
+    const { id } = c.req.param();
+    const { lifecycleState, comment } = await c.req.json();
+
+    if (!lifecycleStates.includes(lifecycleState)) {
+      return sendError(c, 400, "Unsupported lifecycle state", null);
+    }
+
+    const certificate = await Certificate.findById(id);
+    if (!certificate) {
+      return sendError(c, 404, "Certificate not found", null);
+    }
+
+    const previousState =
+      certificate.lifecycleState || getLifecycleStateFromStatus(certificate.status);
+
+    if (terminalLifecycleStates.has(previousState) && previousState !== lifecycleState) {
+      return sendError(
+        c,
+        409,
+        `Certificate is already ${previousState}; create a new version to continue`,
+        null
+      );
+    }
+
+    certificate.lifecycleState = lifecycleState;
+
+    if (lifecycleState === "issued") {
+      certificate.status = "approved";
+      certificate.issuedAt = certificate.issuedAt || new Date();
+      certificate.verificationCode =
+        certificate.verificationCode || generateVerificationCode();
+    }
+
+    if (lifecycleState === "verified") {
+      certificate.status = "approved";
+      certificate.verifiedAt = new Date();
+      certificate.issuedAt = certificate.issuedAt || new Date();
+      certificate.verificationCode =
+        certificate.verificationCode || generateVerificationCode();
+    }
+
+    if (lifecycleState === "revoked") {
+      certificate.status = "rejected";
+      certificate.revokedAt = new Date();
+    }
+
+    if (lifecycleState === "archived") {
+      certificate.archivedAt = new Date();
+    }
+
+    if (["draft", "review", "approval"].includes(lifecycleState)) {
+      certificate.status = "pending";
+    }
+
+    await certificate.save();
+    await recordAuditEvent(c, {
+      action: "certificate.lifecycle.transition",
+      entityType: "certificate",
+      entityId: certificate._id.toString(),
+      summary: `Moved certificate ${certificate.name} from ${previousState} to ${lifecycleState}`,
+      metadata: {
+        previousState,
+        lifecycleState,
+        status: certificate.status,
+        comment,
+      },
+    });
+
+    return sendSuccess(c, 200, "Certificate lifecycle updated", certificate);
+  } catch (error) {
+    return sendError(c, 500, "Error updating certificate lifecycle", error);
+  }
+};
+
+const verifyCertificate = async (c: Context) => {
+  try {
+    const { code } = c.req.param();
+    const certificate = await Certificate.findOne({
+      verificationCode: String(code || "").trim().toUpperCase(),
+    })
+      .populate("user")
+      .lean();
+
+    if (!certificate) {
+      await recordAuditEvent(c, {
+        action: "certificate.verify.failed",
+        entityType: "certificate",
+        entityId: String(code || "unknown"),
+        summary: "Certificate verification failed",
+        metadata: { code },
+      });
+      return sendError(c, 404, "Certificate verification code not found", null);
+    }
+
+    if ((certificate as any).lifecycleState === "revoked") {
+      return sendError(c, 410, "Certificate has been revoked", {
+        certificate,
+      });
+    }
+
+    await Certificate.updateOne(
+      { _id: certificate._id },
+      {
+        $set: {
+          lifecycleState: "verified",
+          verifiedAt: new Date(),
+          status: "approved",
+        },
+      }
+    );
+
+    await recordAuditEvent(c, {
+      action: "certificate.verified",
+      entityType: "certificate",
+      entityId: certificate._id.toString(),
+      summary: `Verified certificate ${certificate.name}`,
+      metadata: { code },
+    });
+
+    return sendSuccess(c, 200, "Certificate verified", {
+      ...certificate,
+      lifecycleState: "verified",
+    });
+  } catch (error) {
+    return sendError(c, 500, "Error verifying certificate", error);
   }
 };
 
@@ -704,4 +898,6 @@ export default {
   getHouseRejectedCertificates,
   acceptCertificate,
   rejectCertificate,
+  transitionCertificateLifecycle,
+  verifyCertificate,
 };

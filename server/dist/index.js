@@ -37829,7 +37829,36 @@ var certificateSchema = new mongoose4.Schema(
     status: {
       type: String,
       enum: ["approved", "rejected", "pending"],
-      default: "pending"
+      default: "pending",
+      index: true
+    },
+    lifecycleState: {
+      type: String,
+      enum: [
+        "draft",
+        "review",
+        "approval",
+        "issued",
+        "verified",
+        "revoked",
+        "archived"
+      ],
+      default: "review",
+      index: true
+    },
+    verificationCode: {
+      type: String,
+      required: false,
+      unique: true,
+      sparse: true,
+      index: true
+    },
+    verifiedAt: { type: Date, required: false },
+    revokedAt: { type: Date, required: false },
+    archivedAt: { type: Date, required: false },
+    issuedAt: {
+      type: Date,
+      required: false
     },
     earnedXp: { type: Number, default: 0 },
     comments: { type: [commentSchema], default: [] },
@@ -38291,17 +38320,65 @@ var tryDeleteObject = async (objectIdOrKey, deletedBy) => {
   }
 };
 
+// src/models/AuditEvent.ts
+import mongoose7 from "mongoose";
+var auditEventSchema = new mongoose7.Schema(
+  {
+    actor: {
+      type: mongoose7.Schema.Types.ObjectId,
+      ref: "User",
+      required: false,
+      index: true
+    },
+    actorRole: { type: String, required: false },
+    action: { type: String, required: true, index: true },
+    entityType: { type: String, required: true, index: true },
+    entityId: { type: String, required: true, index: true },
+    summary: { type: String, required: true },
+    metadata: { type: Map, of: mongoose7.Schema.Types.Mixed, default: {} },
+    ipAddress: { type: String, required: false },
+    userAgent: { type: String, required: false }
+  },
+  { timestamps: true }
+);
+auditEventSchema.index({ entityType: 1, entityId: 1, createdAt: -1 });
+var AuditEvent = mongoose7.model("AuditEvent", auditEventSchema);
+var AuditEvent_default = AuditEvent;
+
+// src/services/audit/auditService.ts
+var recordAuditEvent = async (c5, input) => {
+  try {
+    const user = c5.get("user");
+    await AuditEvent_default.create({
+      actor: user?._id || void 0,
+      actorRole: user?.role || void 0,
+      action: input.action,
+      entityType: input.entityType,
+      entityId: input.entityId,
+      summary: input.summary,
+      metadata: input.metadata ?? {},
+      ipAddress: c5.req.header("cf-connecting-ip") || c5.req.header("x-forwarded-for") || c5.req.header("x-real-ip") || void 0,
+      userAgent: c5.req.header("user-agent") || void 0
+    });
+  } catch (error2) {
+    logger_default.warn(`Audit event failed: ${input.action} ${input.entityType}:${input.entityId}`);
+  }
+};
+
 // src/controllers/authController.ts
 var login = async (c5) => {
   const { mid, password } = await c5.req.json();
   try {
     const findUser = await User_default.findOne({ mid: mid.toString() });
     if (!findUser) {
-      console.log("User not found");
+      console.log("User not found: " + mid);
+      const allUsers = await User_default.find({}, { mid: 1 });
+      console.log("All users:", allUsers);
       return sendError(c5, 401, "Invalid Credentials");
     }
     const verify = await bcrypt.compare(password, findUser.password);
     if (!verify) {
+      console.log("Password does not match");
       return sendError(c5, 401, "Invalid Credentials");
     }
     let token = "";
@@ -38377,6 +38454,13 @@ var login = async (c5) => {
     }
     const roleName = findUser.role === "A" ? "Admin" : findUser.role === "F" ? "Faculty" : "Student";
     logger_default.info(`${roleName} ${mid} logged in at ${(/* @__PURE__ */ new Date()).toISOString()}`);
+    await recordAuditEvent(c5, {
+      action: "auth.login",
+      entityType: "user",
+      entityId: findUser._id.toString(),
+      summary: `${roleName} ${mid} logged in`,
+      metadata: { role: findUser.role, mid }
+    });
     return sendSuccess(c5, 200, "Logged In", {
       role: findUser.role,
       mid,
@@ -38404,6 +38488,13 @@ var firstTimePassword = async (c5) => {
             }
           }
         );
+        await recordAuditEvent(c5, {
+          action: "auth.password.initialized",
+          entityType: "user",
+          entityId: user._id.toString(),
+          summary: `Initial password set for ${mid}`,
+          metadata: { mid, role: user.role }
+        });
         const data = {
           _id: user._id.toString(),
           house: user.house?.toString(),
@@ -38477,6 +38568,13 @@ var updateProfile = async (c5) => {
         }
       }
     );
+    await recordAuditEvent(c5, {
+      action: "user.profile.updated",
+      entityType: "user",
+      entityId: _id,
+      summary: "User profile updated",
+      metadata: { linkedin: Boolean(linkedin), github: Boolean(github), email }
+    });
     return sendSuccess(c5, 200, "Profile updated successfully");
   } catch (error2) {
     console.log(error2);
@@ -38504,6 +38602,13 @@ var updateProfilePicture = async (c5) => {
           }
         }
       );
+      await recordAuditEvent(c5, {
+        action: "user.avatar.updated",
+        entityType: "user",
+        entityId: _id,
+        summary: "User avatar updated",
+        metadata: { objectId }
+      });
       return sendSuccess(c5, 200, "Profile picture updated successfully");
     }
     if (typeof image === "string" && image.startsWith("data:")) {
@@ -38534,6 +38639,13 @@ var updateProfilePicture = async (c5) => {
           }
         }
       );
+      await recordAuditEvent(c5, {
+        action: "user.avatar.uploaded",
+        entityType: "user",
+        entityId: _id,
+        summary: "User avatar uploaded",
+        metadata: { objectId: storedObject._id.toString() }
+      });
       return sendSuccess(c5, 200, "Profile picture updated successfully");
     }
     await User_default.updateOne(
@@ -38544,6 +38656,13 @@ var updateProfilePicture = async (c5) => {
         }
       }
     );
+    await recordAuditEvent(c5, {
+      action: "user.avatar.updated",
+      entityType: "user",
+      entityId: _id,
+      summary: "User avatar updated",
+      metadata: { legacyImage: Boolean(image) }
+    });
     return sendSuccess(c5, 200, "Profile picture updated successfully");
   } catch (error2) {
     console.log(error2);
@@ -38593,6 +38712,12 @@ var updatePassword = async (c5) => {
         }
       }
     );
+    await recordAuditEvent(c5, {
+      action: "auth.password.changed",
+      entityType: "user",
+      entityId: _id,
+      summary: "User password changed"
+    });
     return sendSuccess(c5, 200, "Password updated successfully");
   } catch (error2) {
     console.log(error2);
@@ -38706,15 +38831,15 @@ var authRoutes_default = app;
 import { Hono as Hono2 } from "hono";
 
 // src/models/Enrollment.ts
-import mongoose7 from "mongoose";
-var enrollmentSchema = new mongoose7.Schema({
-  user: { type: mongoose7.Types.ObjectId, required: true, ref: "User" },
+import mongoose8 from "mongoose";
+var enrollmentSchema = new mongoose8.Schema({
+  user: { type: mongoose8.Types.ObjectId, required: true, ref: "User" },
   about: { type: String, default: "" },
   technical: { type: String, default: "" },
   projects: { type: String, default: "" },
   cgpa: { type: Number, required: true }
 }, { timestamps: true });
-var Enrollment = mongoose7.model("Enrollment", enrollmentSchema);
+var Enrollment = mongoose8.model("Enrollment", enrollmentSchema);
 var Enrollment_default = Enrollment;
 
 // src/controllers/enrollmentController.ts
@@ -39022,10 +39147,10 @@ var houseRoutes_default = app3;
 import { Hono as Hono4 } from "hono";
 
 // src/models/Event.ts
-import mongoose8 from "mongoose";
-var ParticipantSchema = new mongoose8.Schema({
+import mongoose9 from "mongoose";
+var ParticipantSchema = new mongoose9.Schema({
   user: {
-    type: mongoose8.Schema.Types.ObjectId,
+    type: mongoose9.Schema.Types.ObjectId,
     ref: "User",
     required: true
   },
@@ -39034,7 +39159,7 @@ var ParticipantSchema = new mongoose8.Schema({
     default: Date.now
   }
 });
-var eventSchema = new mongoose8.Schema(
+var eventSchema = new mongoose9.Schema(
   {
     name: { type: String, required: true },
     desc: { type: String, required: true },
@@ -39065,7 +39190,7 @@ var eventSchema = new mongoose8.Schema(
   },
   { timestamps: true }
 );
-var Event = mongoose8.model("Event", eventSchema);
+var Event = mongoose9.model("Event", eventSchema);
 var Event_default = Event;
 
 // src/controllers/eventsController.ts
@@ -39309,6 +39434,7 @@ import { Hono as Hono5 } from "hono";
 
 // src/controllers/certificateController.ts
 import { ObjectId } from "mongodb";
+import crypto3 from "node:crypto";
 import fs4 from "fs";
 import path4 from "path";
 import { fileURLToPath } from "url";
@@ -39325,6 +39451,26 @@ var ALLOWED_TYPES = [
   "image/jpg"
 ];
 var MAX_FILE_SIZE = 25 * 1024 * 1024;
+var lifecycleStates = [
+  "draft",
+  "review",
+  "approval",
+  "issued",
+  "verified",
+  "revoked",
+  "archived"
+];
+var terminalLifecycleStates = /* @__PURE__ */ new Set([
+  "verified",
+  "revoked",
+  "archived"
+]);
+var generateVerificationCode = () => `DD-${crypto3.randomUUID().replace(/-/g, "").slice(0, 12).toUpperCase()}`;
+var getLifecycleStateFromStatus = (status) => {
+  if (status === "approved") return "issued";
+  if (status === "rejected") return "revoked";
+  return "review";
+};
 var getCertificates = async (c5) => {
   try {
     const certificates = await Certificate_default.find({}).populate("user").populate("comments.user").lean();
@@ -39408,6 +39554,7 @@ var createCertificate = async (c5) => {
       uploadType: formData.uploadType,
       url: formData.url || "",
       status: "pending",
+      lifecycleState: "review",
       comments: [],
       xp: 0
     });
@@ -39529,6 +39676,7 @@ var updateCertificate = async (c5) => {
     }
     certificate.url = url || "";
     certificate.status = "pending";
+    certificate.lifecycleState = "review";
     await certificate.save();
     return sendSuccess(c5, 200, "Certificate updated successfully", certificate);
   } catch (error2) {
@@ -39769,6 +39917,9 @@ var acceptCertificate = async (c5) => {
       return sendError(c5, 404, "User not found", null);
     }
     certificate.status = "approved";
+    certificate.lifecycleState = "issued";
+    certificate.issuedAt = certificate.issuedAt || /* @__PURE__ */ new Date();
+    certificate.verificationCode = certificate.verificationCode || generateVerificationCode();
     if (user?.role === "S") {
       certificate.earnedXp = 10;
       const newPoints = {
@@ -39782,6 +39933,17 @@ var acceptCertificate = async (c5) => {
       );
     }
     await certificate.save();
+    await recordAuditEvent(c5, {
+      action: "certificate.issued",
+      entityType: "certificate",
+      entityId: certificate._id.toString(),
+      summary: `Issued certificate ${certificate.name}`,
+      metadata: {
+        status: certificate.status,
+        lifecycleState: certificate.lifecycleState,
+        verificationCode: certificate.verificationCode
+      }
+    });
     return sendSuccess(
       c5,
       200,
@@ -39800,7 +39962,19 @@ var rejectCertificate = async (c5) => {
       return sendError(c5, 404, "Certificate not found", null);
     }
     certificate.status = "rejected";
+    certificate.lifecycleState = "revoked";
+    certificate.revokedAt = certificate.revokedAt || /* @__PURE__ */ new Date();
     await certificate.save();
+    await recordAuditEvent(c5, {
+      action: "certificate.revoked",
+      entityType: "certificate",
+      entityId: certificate._id.toString(),
+      summary: `Rejected certificate ${certificate.name}`,
+      metadata: {
+        status: certificate.status,
+        lifecycleState: certificate.lifecycleState
+      }
+    });
     return sendSuccess(
       c5,
       200,
@@ -39809,6 +39983,112 @@ var rejectCertificate = async (c5) => {
     );
   } catch (error2) {
     return sendError(c5, 500, "Error rejecting certificate", error2);
+  }
+};
+var transitionCertificateLifecycle = async (c5) => {
+  try {
+    const { id } = c5.req.param();
+    const { lifecycleState, comment } = await c5.req.json();
+    if (!lifecycleStates.includes(lifecycleState)) {
+      return sendError(c5, 400, "Unsupported lifecycle state", null);
+    }
+    const certificate = await Certificate_default.findById(id);
+    if (!certificate) {
+      return sendError(c5, 404, "Certificate not found", null);
+    }
+    const previousState = certificate.lifecycleState || getLifecycleStateFromStatus(certificate.status);
+    if (terminalLifecycleStates.has(previousState) && previousState !== lifecycleState) {
+      return sendError(
+        c5,
+        409,
+        `Certificate is already ${previousState}; create a new version to continue`,
+        null
+      );
+    }
+    certificate.lifecycleState = lifecycleState;
+    if (lifecycleState === "issued") {
+      certificate.status = "approved";
+      certificate.issuedAt = certificate.issuedAt || /* @__PURE__ */ new Date();
+      certificate.verificationCode = certificate.verificationCode || generateVerificationCode();
+    }
+    if (lifecycleState === "verified") {
+      certificate.status = "approved";
+      certificate.verifiedAt = /* @__PURE__ */ new Date();
+      certificate.issuedAt = certificate.issuedAt || /* @__PURE__ */ new Date();
+      certificate.verificationCode = certificate.verificationCode || generateVerificationCode();
+    }
+    if (lifecycleState === "revoked") {
+      certificate.status = "rejected";
+      certificate.revokedAt = /* @__PURE__ */ new Date();
+    }
+    if (lifecycleState === "archived") {
+      certificate.archivedAt = /* @__PURE__ */ new Date();
+    }
+    if (["draft", "review", "approval"].includes(lifecycleState)) {
+      certificate.status = "pending";
+    }
+    await certificate.save();
+    await recordAuditEvent(c5, {
+      action: "certificate.lifecycle.transition",
+      entityType: "certificate",
+      entityId: certificate._id.toString(),
+      summary: `Moved certificate ${certificate.name} from ${previousState} to ${lifecycleState}`,
+      metadata: {
+        previousState,
+        lifecycleState,
+        status: certificate.status,
+        comment
+      }
+    });
+    return sendSuccess(c5, 200, "Certificate lifecycle updated", certificate);
+  } catch (error2) {
+    return sendError(c5, 500, "Error updating certificate lifecycle", error2);
+  }
+};
+var verifyCertificate = async (c5) => {
+  try {
+    const { code } = c5.req.param();
+    const certificate = await Certificate_default.findOne({
+      verificationCode: String(code || "").trim().toUpperCase()
+    }).populate("user").lean();
+    if (!certificate) {
+      await recordAuditEvent(c5, {
+        action: "certificate.verify.failed",
+        entityType: "certificate",
+        entityId: String(code || "unknown"),
+        summary: "Certificate verification failed",
+        metadata: { code }
+      });
+      return sendError(c5, 404, "Certificate verification code not found", null);
+    }
+    if (certificate.lifecycleState === "revoked") {
+      return sendError(c5, 410, "Certificate has been revoked", {
+        certificate
+      });
+    }
+    await Certificate_default.updateOne(
+      { _id: certificate._id },
+      {
+        $set: {
+          lifecycleState: "verified",
+          verifiedAt: /* @__PURE__ */ new Date(),
+          status: "approved"
+        }
+      }
+    );
+    await recordAuditEvent(c5, {
+      action: "certificate.verified",
+      entityType: "certificate",
+      entityId: certificate._id.toString(),
+      summary: `Verified certificate ${certificate.name}`,
+      metadata: { code }
+    });
+    return sendSuccess(c5, 200, "Certificate verified", {
+      ...certificate,
+      lifecycleState: "verified"
+    });
+  } catch (error2) {
+    return sendError(c5, 500, "Error verifying certificate", error2);
   }
 };
 function isCertificateType(value) {
@@ -39836,7 +40116,9 @@ var certificateController_default = {
   getHousePendingCertificates,
   getHouseRejectedCertificates,
   acceptCertificate,
-  rejectCertificate
+  rejectCertificate,
+  transitionCertificateLifecycle,
+  verifyCertificate
 };
 
 // src/routes/certificateRoutes.ts
@@ -39850,9 +40132,11 @@ app4.get("/house/:id", certificateController_default.getHouseCertificates);
 app4.get("/house/:id/accepted", certificateController_default.getHouseAcceptedCertificates);
 app4.get("/house/:id/pending", certificateController_default.getHousePendingCertificates);
 app4.get("/house/:id/rejected", certificateController_default.getHouseRejectedCertificates);
+app4.get("/verify/:code", certificateController_default.verifyCertificate);
 app4.get("/:id", certificateController_default.getCertificateById);
 app4.put("/:id/accept", certificateController_default.acceptCertificate);
 app4.put("/:id/reject", certificateController_default.rejectCertificate);
+app4.put("/:id/lifecycle", certificateController_default.transitionCertificateLifecycle);
 app4.get("/:id/download", certificateController_default.downloadCertificate);
 app4.post("/", certificateController_default.createCertificate);
 app4.put("/:id", certificateController_default.updateCertificate);
@@ -39864,19 +40148,19 @@ var certificateRoutes_default = app4;
 import { Hono as Hono6 } from "hono";
 
 // src/models/Notification.ts
-import mongoose9 from "mongoose";
-var scopeSchema = new mongoose9.Schema({
+import mongoose10 from "mongoose";
+var scopeSchema = new mongoose10.Schema({
   all: { type: Boolean, required: true },
   houses: { type: [String], required: false },
   events: { type: [String], required: false }
 });
-var notificationSchema = new mongoose9.Schema({
+var notificationSchema = new mongoose10.Schema({
   body: { type: String, required: true },
   expiry: { type: Date, required: true },
   scope: { type: scopeSchema, required: true },
   createdOn: { type: Date, default: Date.now }
 });
-var Notification = mongoose9.model("Notification", notificationSchema);
+var Notification = mongoose10.model("Notification", notificationSchema);
 var Notification_default = Notification;
 
 // src/controllers/notificationController.ts
@@ -39936,15 +40220,15 @@ var notificationRoutes_default = notificationRoutes;
 import { Hono as Hono7 } from "hono";
 
 // src/models/Feedback.ts
-import mongoose10 from "mongoose";
-var feedbackSchema = new mongoose10.Schema(
+import mongoose11 from "mongoose";
+var feedbackSchema = new mongoose11.Schema(
   {
     review: { type: String, required: true },
     rating: { type: Number, required: true }
   },
   { timestamps: true }
 );
-var Feedback = mongoose10.model("Feedback", feedbackSchema);
+var Feedback = mongoose11.model("Feedback", feedbackSchema);
 var Feedback_default = Feedback;
 
 // src/controllers/feedbackController.ts
@@ -39979,6 +40263,40 @@ var feedbackRoutes_default = feedbackRouter;
 import { Hono as Hono8 } from "hono";
 
 // src/controllers/dashboardController.ts
+var lifecycleStates2 = [
+  "draft",
+  "review",
+  "approval",
+  "issued",
+  "verified",
+  "revoked",
+  "archived"
+];
+var monthKey = (date2) => `${date2.getUTCFullYear()}-${String(date2.getUTCMonth() + 1).padStart(2, "0")}`;
+var monthLabel = (key) => {
+  const [year2 = 1970, month = 1] = key.split("-").map(Number);
+  return new Intl.DateTimeFormat("en", {
+    month: "short",
+    year: "2-digit",
+    timeZone: "UTC"
+  }).format(new Date(Date.UTC(year2, month - 1, 1)));
+};
+var emptyMonthlySeries = (months2 = 6) => {
+  const now = /* @__PURE__ */ new Date();
+  return Array.from({ length: months2 }, (_, index) => {
+    const date2 = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), 1));
+    date2.setUTCMonth(date2.getUTCMonth() - (months2 - index - 1));
+    const key = monthKey(date2);
+    return { key, month: monthLabel(key), issued: 0, submitted: 0, verified: 0 };
+  });
+};
+var getLifecycleState = (certificate) => {
+  if (certificate.lifecycleState) return certificate.lifecycleState;
+  if (certificate.status === "approved") return "issued";
+  if (certificate.status === "rejected") return "revoked";
+  return "review";
+};
+var getCertificateDate = (certificate) => certificate.issuedAt || certificate.verifiedAt || certificate.updatedAt || certificate.createdAt || /* @__PURE__ */ new Date();
 var getStudentDashboard = async (c5) => {
   const { mid } = await c5.get("user");
   try {
@@ -39987,11 +40305,8 @@ var getStudentDashboard = async (c5) => {
     if (!user) {
       return sendError(c5, 500, "User not found");
     }
-    let userHouse = null;
-    if (user.house) {
-      userHouse = await House_default.findOne({ _id: user.house });
-    }
-    const certifications = await Certificate_default.find({ mid });
+    const userHouse = user.house ? await House_default.findOne({ _id: user.house }) : null;
+    const certifications = await Certificate_default.find({ user: user._id });
     return sendSuccess(c5, 200, "Dashboard data fetched successfully", {
       allHouses,
       userHouse,
@@ -39999,22 +40314,132 @@ var getStudentDashboard = async (c5) => {
       certifications
     });
   } catch (error2) {
-    return sendError(c5, 500, "Error fetching dashboard data");
+    return sendError(c5, 500, "Error fetching dashboard data", error2);
   }
 };
 var getAdminDashboard = async (c5) => {
   try {
-    const u = await c5.get("user");
-    const houses = await House_default.find({}).populate("members");
-    const certificates = await Certificate_default.find({}).populate("user");
-    const user = await User_default.findOne({ _id: u._id });
+    const token = await c5.get("user");
+    const [
+      houses,
+      certificates,
+      user,
+      users,
+      eventsCount,
+      feedbackCount,
+      notificationCount,
+      storedObjects
+    ] = await Promise.all([
+      House_default.find({}).populate("members").lean(),
+      Certificate_default.find({}).populate("user").sort({ updatedAt: -1 }).lean(),
+      User_default.findOne({ _id: token._id }).lean(),
+      User_default.find({}).select("role house createdAt onboarding permissions").lean(),
+      Event_default.countDocuments({}),
+      Feedback_default.countDocuments({}),
+      Notification_default.countDocuments({ expiry: { $gte: /* @__PURE__ */ new Date() } }),
+      StoredObject_default.find({ status: { $ne: "deleted" } }).lean().catch(() => [])
+    ]);
+    const lifecycleCounts = Object.fromEntries(
+      lifecycleStates2.map((state2) => [state2, 0])
+    );
+    const statusCounts = { approved: 0, pending: 0, rejected: 0 };
+    const monthly = emptyMonthlySeries();
+    const monthlyIndex = new Map(monthly.map((item) => [item.key, item]));
+    let verifiedCount = 0;
+    let revokedCount = 0;
+    certificates.forEach((certificate) => {
+      const lifecycleState = getLifecycleState(certificate);
+      if (lifecycleState in lifecycleCounts) {
+        lifecycleCounts[lifecycleState] += 1;
+      }
+      if (certificate.status in statusCounts) {
+        statusCounts[certificate.status] += 1;
+      }
+      if (lifecycleState === "verified") verifiedCount += 1;
+      if (lifecycleState === "revoked") revokedCount += 1;
+      const key = monthKey(new Date(getCertificateDate(certificate)));
+      const month = monthlyIndex.get(key);
+      if (!month) return;
+      month.submitted += 1;
+      if (["issued", "verified", "archived"].includes(lifecycleState)) {
+        month.issued += 1;
+      }
+      if (lifecycleState === "verified") {
+        month.verified += 1;
+      }
+    });
+    const storageByPurpose = storedObjects.reduce(
+      (acc, object) => {
+        acc[object.purpose] = (acc[object.purpose] || 0) + (object.size || 0);
+        return acc;
+      },
+      {}
+    );
+    const storageBytes = storedObjects.reduce(
+      (sum, object) => sum + (object.size || 0),
+      0
+    );
+    const userCounts = users.reduce(
+      (acc, item) => {
+        if (item.role === "A") acc.admins += 1;
+        if (item.role === "F") acc.faculty += 1;
+        if (item.role === "S") acc.students += 1;
+        return acc;
+      },
+      { admins: 0, faculty: 0, students: 0 }
+    );
+    const tenantCount = houses.length || 1;
+    const totalCertificates = certificates.length;
+    const verificationRate = totalCertificates > 0 ? Math.round(verifiedCount / totalCertificates * 1e3) / 10 : 0;
+    const revocationRate = totalCertificates > 0 ? Math.round(revokedCount / totalCertificates * 1e3) / 10 : 0;
+    const recentActivity = certificates.slice(0, 8).map((certificate) => {
+      const owner = certificate.user;
+      const ownerName = owner && typeof owner === "object" ? `${owner.fname || ""} ${owner.lname || ""}`.trim() : "Unknown recipient";
+      return {
+        id: certificate._id?.toString(),
+        title: certificate.name,
+        actor: ownerName || "Unknown recipient",
+        organization: certificate.issuingOrganization,
+        lifecycleState: getLifecycleState(certificate),
+        status: certificate.status,
+        occurredAt: getCertificateDate(certificate)
+      };
+    });
     return sendSuccess(c5, 200, "Dashboard data fetched successfully", {
       houses,
       certificates,
-      user
+      user,
+      enterprise: {
+        summary: {
+          tenants: tenantCount,
+          totalUsers: users.length,
+          certificates: totalCertificates,
+          pendingReviews: statusCounts.pending + lifecycleCounts.review + lifecycleCounts.approval,
+          issuedCertificates: lifecycleCounts.issued + lifecycleCounts.verified + lifecycleCounts.archived,
+          verificationRate,
+          revocationRate,
+          activeNotifications: notificationCount,
+          events: eventsCount,
+          feedback: feedbackCount,
+          storageBytes
+        },
+        userCounts,
+        lifecycleCounts,
+        statusCounts,
+        monthly,
+        storage: {
+          totalBytes: storageBytes,
+          objectCount: storedObjects.length,
+          byPurpose: Object.entries(storageByPurpose).map(([purpose, bytes]) => ({
+            purpose,
+            bytes
+          }))
+        },
+        recentActivity
+      }
     });
   } catch (error2) {
-    return sendError(c5, 500, "Error fetching dashboard data");
+    return sendError(c5, 500, "Error fetching dashboard data", error2);
   }
 };
 var dashboardController_default = { getStudentDashboard, getAdminDashboard };
@@ -40489,8 +40914,18 @@ import fs5 from "fs";
 var logFile = "server.log";
 var getLogs = async (c5) => {
   try {
-    const logs = fs5.readFileSync(logFile, "utf8");
-    return sendSuccess(c5, 200, "Logs retrieved", logs);
+    const limit = Math.min(Number(c5.req.query("limit") || 100), 500);
+    const auditEvents = await AuditEvent_default.find({}).populate("actor", "fname lname mid role").sort({ createdAt: -1 }).limit(limit).lean();
+    let serverLog = "";
+    try {
+      serverLog = fs5.readFileSync(logFile, "utf8");
+    } catch {
+      serverLog = "";
+    }
+    return sendSuccess(c5, 200, "Logs retrieved", {
+      auditEvents,
+      serverLog
+    });
   } catch (err) {
     return sendError(c5, 500, "Error retrieving logs", err);
   }
