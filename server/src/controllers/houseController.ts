@@ -4,6 +4,12 @@ import type { Context } from "hono";
 import { sendError, sendSuccess } from "../utils/sendResponse.js";
 import fs from "fs";
 import path from "path";
+import { type Token } from "@shared-types/Token.js";
+import {
+  getSignedDownloadUrl,
+  tryDeleteObject,
+  uploadObject,
+} from "../services/storage/objectStorage.js";
 
 // Define storage path for logos and banners
 const __dirname = path.resolve();
@@ -103,23 +109,44 @@ if (!fs.existsSync(bannerPath)) {
 
 export const uploadLogo = async (c: Context) => {
   const houseId = c.req.param("id");
+  const user = c.get("user") as Token;
+  if (!user._id) return sendError(c, 401, "Unauthorized");
+
   const formData = await c.req.parseBody();
   const image: File = formData["image"] as File;
-  console.log(image);
 
   const house = await House.findById(houseId);
   if (!house) return sendError(c, 404, "House not found");
+  if (!image) return sendError(c, 400, "Image is required");
 
   try {
-    const fileName = `${houseId}.png`;
-    const filePath = path.join(logoPath, fileName);
-    const fileExt = path.extname(filePath);
-
     const arrayBuffer = await image.arrayBuffer();
-    console.log(arrayBuffer);
-    fs.writeFileSync(filePath, Buffer.from(arrayBuffer));
+    if (house.logoStorageObject) {
+      await tryDeleteObject(house.logoStorageObject.toString(), user._id);
+    }
 
-    await House.updateOne({ _id: houseId }, { $set: { logo: fileExt } });
+    const storedObject = await uploadObject({
+      purpose: "house-logo",
+      ownerType: "house",
+      ownerId: houseId,
+      originalName: image.name,
+      contentType: image.type,
+      size: image.size,
+      uploadedBy: user._id,
+      body: Buffer.from(arrayBuffer),
+      metadata: { houseId },
+    });
+
+    await House.updateOne(
+      { _id: houseId },
+      {
+        $set: {
+          logo: `storage://${storedObject._id.toString()}`,
+          logoStorageObject: storedObject._id,
+          logoStorageKey: storedObject.key,
+        },
+      }
+    );
 
     return sendSuccess(c, 200, "Logo updated successfully");
   } catch (error) {
@@ -130,28 +157,85 @@ export const uploadLogo = async (c: Context) => {
 
 export const uploadBanner = async (c: Context) => {
   const houseId = c.req.param("id");
+  const user = c.get("user") as Token;
+  if (!user._id) return sendError(c, 401, "Unauthorized");
+
   const formData = await c.req.parseBody();
   const image: File = formData["image"] as File;
-  console.log(image);
 
   const house = await House.findById(houseId);
   if (!house) return sendError(c, 404, "House not found");
+  if (!image) return sendError(c, 400, "Image is required");
 
   try {
-    const fileName = `${houseId}.png`;
-    const filePath = path.join(bannerPath, fileName);
-    const fileExt = path.extname(filePath);
-
     const arrayBuffer = await image.arrayBuffer();
-    console.log(arrayBuffer);
-    fs.writeFileSync(filePath, Buffer.from(arrayBuffer));
+    if (house.bannerStorageObject) {
+      await tryDeleteObject(house.bannerStorageObject.toString(), user._id);
+    }
 
-    await House.updateOne({ _id: houseId }, { $set: { banner: fileExt } });
+    const storedObject = await uploadObject({
+      purpose: "house-banner",
+      ownerType: "house",
+      ownerId: houseId,
+      originalName: image.name,
+      contentType: image.type,
+      size: image.size,
+      uploadedBy: user._id,
+      body: Buffer.from(arrayBuffer),
+      metadata: { houseId },
+    });
+
+    await House.updateOne(
+      { _id: houseId },
+      {
+        $set: {
+          banner: `storage://${storedObject._id.toString()}`,
+          bannerStorageObject: storedObject._id,
+          bannerStorageKey: storedObject.key,
+        },
+      }
+    );
 
     return sendSuccess(c, 200, "Banner updated successfully");
   } catch (error) {
     console.log(error);
     return sendError(c, 500, "Error updating banner");
+  }
+};
+
+export const getLogoDownloadUrl = async (c: Context) => {
+  const houseId = c.req.param("id");
+
+  try {
+    const house = await House.findById(houseId);
+    if (!house?.logoStorageObject) {
+      return sendError(c, 404, "Logo not found");
+    }
+
+    const downloadUrl = await getSignedDownloadUrl(
+      house.logoStorageObject.toString()
+    );
+    return sendSuccess(c, 200, "Logo download URL created", { downloadUrl });
+  } catch (error) {
+    return sendError(c, 500, "Error creating logo download URL", error);
+  }
+};
+
+export const getBannerDownloadUrl = async (c: Context) => {
+  const houseId = c.req.param("id");
+
+  try {
+    const house = await House.findById(houseId);
+    if (!house?.bannerStorageObject) {
+      return sendError(c, 404, "Banner not found");
+    }
+
+    const downloadUrl = await getSignedDownloadUrl(
+      house.bannerStorageObject.toString()
+    );
+    return sendSuccess(c, 200, "Banner download URL created", { downloadUrl });
+  } catch (error) {
+    return sendError(c, 500, "Error creating banner download URL", error);
   }
 };
 

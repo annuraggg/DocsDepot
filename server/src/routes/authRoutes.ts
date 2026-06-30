@@ -8,6 +8,7 @@ app.post("/firsttime", authController.firstTimePassword);
 
 app.get("/profile", authController.getProfile);
 app.get("/profile/:mid", authController.getProfile);
+app.get("/profile-picture/:id", authController.getProfilePictureDownloadUrl);
 app.post("/profile", authController.updateProfile);
 app.post("/profile/picture", authController.updateProfilePicture);
 app.post("/profile/password", authController.updatePassword);

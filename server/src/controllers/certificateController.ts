@@ -10,6 +10,11 @@ import { type Certificate as ICertificate } from "@shared-types/Certificate.js";
 import { type User } from "@shared-types/User.js";
 import House from "../models/House.js";
 import UserModel from "../models/User.js";
+import {
+  getSignedDownloadUrl,
+  tryDeleteObject,
+  uploadObject,
+} from "../services/storage/objectStorage.js";
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -40,7 +45,7 @@ const ALLOWED_TYPES = [
   "image/png",
   "image/jpg",
 ];
-const MAX_FILE_SIZE = 5 * 1024 * 1024; // 5MB
+const MAX_FILE_SIZE = 25 * 1024 * 1024; // 25MB
 
 const getCertificates = async (c: Context) => {
   try {
@@ -175,17 +180,26 @@ const createCertificate = async (c: Context) => {
         return sendError(c, 400, "File size exceeds 5MB limit.", null);
       }
 
-      const fileExt = path.extname(certificateFile.name);
-      const newFileName = `${certificate._id}${fileExt}`;
-      const filePath = path.join(certificatesPath, newFileName);
-
-      // Save the file
       const arrayBuffer = await certificateFile.arrayBuffer();
-      fs.writeFileSync(filePath, Buffer.from(arrayBuffer));
+      const storedObject = await uploadObject({
+        purpose: "certificate",
+        ownerType: "certificate",
+        ownerId: certificate._id.toString(),
+        originalName: certificateFile.name,
+        contentType: certificateFile.type,
+        size: certificateFile.size,
+        uploadedBy: user._id,
+        body: Buffer.from(arrayBuffer),
+        metadata: {
+          certificateId: certificate._id.toString(),
+          userId: user._id,
+        },
+      });
 
-      // Update certificate URL
-      url = `/certificates/${newFileName}`;
-      certificate.extension = fileExt;
+      url = `storage://${storedObject._id.toString()}`;
+      certificate.storageObject = storedObject._id;
+      certificate.storageKey = storedObject.key;
+      certificate.extension = path.extname(certificateFile.name);
     }
 
     certificate.url = url || "";
@@ -210,6 +224,7 @@ const updateCertificate = async (c: Context) => {
     const formData =
       (await c.req.parseBody()) as unknown as ExtendedCertificate;
     const certificateFile = formData.certificate;
+    const user = c.get("user") as Token;
     let url: string | undefined = formData.url ?? undefined;
 
     // Validate certificate type
@@ -228,7 +243,9 @@ const updateCertificate = async (c: Context) => {
     }
 
     // Handle file deletion if changing from file to URL or new file
-    if (certificate.uploadType === "file" && certificate.url) {
+    if (certificate.uploadType === "file" && certificate.storageObject) {
+      await tryDeleteObject(certificate.storageObject.toString(), user._id);
+    } else if (certificate.uploadType === "file" && certificate.url) {
       const oldFilePath = path.join(__dirname, "..", certificate.url);
       if (fs.existsSync(oldFilePath)) {
         fs.unlinkSync(oldFilePath);
@@ -272,17 +289,26 @@ const updateCertificate = async (c: Context) => {
         return sendError(c, 400, "File size exceeds 5MB limit.", null);
       }
 
-      const fileExt = path.extname(certificateFile.name);
-      const newFileName = `${certificate._id}${fileExt}`;
-      const filePath = path.join(certificatesPath, newFileName);
-
-      // Save the file
       const arrayBuffer = await certificateFile.arrayBuffer();
-      fs.writeFileSync(filePath, Buffer.from(arrayBuffer));
+      const storedObject = await uploadObject({
+        purpose: "certificate",
+        ownerType: "certificate",
+        ownerId: certificate._id.toString(),
+        originalName: certificateFile.name,
+        contentType: certificateFile.type,
+        size: certificateFile.size,
+        uploadedBy: user._id,
+        body: Buffer.from(arrayBuffer),
+        metadata: {
+          certificateId: certificate._id.toString(),
+          userId: user._id,
+        },
+      });
 
-      // Update certificate URL
-      url = `/certificates/${newFileName}`;
-      certificate.extension = fileExt;
+      url = `storage://${storedObject._id.toString()}`;
+      certificate.storageObject = storedObject._id;
+      certificate.storageKey = storedObject.key;
+      certificate.extension = path.extname(certificateFile.name);
     }
 
     certificate.url = url || "";
@@ -305,7 +331,11 @@ const deleteCertificate = async (c: Context) => {
     }
 
     // Delete the associated file if it exists
-    if (certificate.uploadType === "file" && certificate.url) {
+    const user = c.get("user") as Token;
+
+    if (certificate.uploadType === "file" && certificate.storageObject) {
+      await tryDeleteObject(certificate.storageObject.toString(), user._id);
+    } else if (certificate.uploadType === "file" && certificate.url) {
       const filePath = path.join(__dirname, "..", certificate.url);
       if (fs.existsSync(filePath)) {
         fs.unlinkSync(filePath);
@@ -329,13 +359,23 @@ const downloadCertificate = async (c: Context) => {
       return sendError(c, 404, "Certificate not found", null);
     }
 
-    if (!certificate.url || certificate.uploadType !== "file") {
+    if (
+      (!certificate.url && !certificate.storageObject) ||
+      certificate.uploadType !== "file"
+    ) {
       return sendError(
         c,
         400,
         "Invalid certificate type file available for download",
         null
       );
+    }
+
+    if (certificate.storageObject) {
+      const downloadUrl = await getSignedDownloadUrl(
+        certificate.storageObject.toString()
+      );
+      return c.redirect(downloadUrl, 302);
     }
 
     const filePath = path.join(__dirname, "..", certificate.url);

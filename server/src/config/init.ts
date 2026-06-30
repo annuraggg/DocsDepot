@@ -22,6 +22,7 @@ import userRoutes from "../routes/userRoute.js";
 import logRoutes from "../routes/logRoutes.js";
 import maintainanceRoute from "../routes/maintainanceRoute.js";
 import backupRoute from "../routes/backupRoute.js";
+import storageRoutes from "../routes/storageRoutes.js";
 
 const app = new Hono();
 const port = parseInt(process.env["PORT"]!);
@@ -67,6 +68,7 @@ app.route("/user", userRoutes);
 app.route("/logs", logRoutes);
 app.route("/maintainance", maintainanceRoute);
 app.route("/backup", backupRoute);
+app.route("/storage", storageRoutes);
 
 app.use("/static/*", serveStatic({ root: "./src/" }));
 

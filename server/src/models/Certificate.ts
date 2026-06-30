@@ -1,14 +1,14 @@
 import mongoose from "mongoose";
 
 const commentSchema = new mongoose.Schema({
-  user: { type: mongoose.Types.ObjectId, required: true, ref: "User" },
+  user: { type: mongoose.Schema.Types.ObjectId, required: true, ref: "User" },
   comment: { type: String, required: true, trim: true },
   createdAt: { type: Date, default: Date.now },
 });
 
 const certificateSchema = new mongoose.Schema(
   {
-    user: { type: mongoose.Types.ObjectId, required: true, ref: "User" },
+    user: { type: mongoose.Schema.Types.ObjectId, required: true, ref: "User" },
     name: { type: String, required: true, trim: true },
     issuingOrganization: { type: String, required: true, trim: true },
     issueDate: {
@@ -35,6 +35,13 @@ const certificateSchema = new mongoose.Schema(
       enum: ["url", "print", "file"],
       required: true,
     },
+    storageObject: {
+      type: mongoose.Schema.Types.ObjectId,
+      ref: "StoredObject",
+      required: false,
+      default: null,
+    },
+    storageKey: { type: String, required: false },
     url: { type: String, default: null },
     extension: { type: String, required: false },
     status: {

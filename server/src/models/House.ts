@@ -24,7 +24,21 @@ const houseSchema = new mongoose.Schema(
     abstract: { type: String, required: false },
     desc: { type: String, required: false },
     logo: { type: String, required: false },
+    logoStorageObject: {
+      type: mongoose.Types.ObjectId,
+      ref: "StoredObject",
+      required: false,
+      default: null,
+    },
+    logoStorageKey: { type: String, required: false },
     banner: { type: String, required: false },
+    bannerStorageObject: {
+      type: mongoose.Types.ObjectId,
+      ref: "StoredObject",
+      required: false,
+      default: null,
+    },
+    bannerStorageKey: { type: String, required: false },
     color: { type: String, required: false },
     facultyCordinator: {
       type: mongoose.Schema.Types.ObjectId,

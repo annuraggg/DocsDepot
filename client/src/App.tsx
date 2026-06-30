@@ -3,45 +3,54 @@ import { createBrowserRouter, RouterProvider } from "react-router";
 import { ErrorBoundary } from "react-error-boundary";
 import { useColorMode } from "@chakra-ui/react";
 
-// Pages
-import Maintainance from "./pages/maintainance-mode/Maintainance";
-import FourZeroFour from "./pages/four-zero-four/FourZeroFour";
-import Feedback from "./pages/feedback/Feedback";
+import About from "./pages/about/About";
+import AdminFaculty from "./pages/admin/faculty/Faculty";
+import AdminFacultyCertificates from "./pages/admin/faculty/certificates/Certificates";
+import AdminFacultyImport from "./pages/admin/faculty/import/FacultyImport";
+import AdminFeedback from "./pages/admin/feedback/Feedback";
+import AdminHome from "./pages/admin/home/Home";
+import AdminLogs from "./pages/admin/logs/Logs";
+import AdminSettings from "./pages/admin/settings/Settings";
+import AdminStudents from "./pages/admin/student/Students";
+import AdminStudentCertificates from "./pages/admin/student/certificates/Certificates";
+import AdminStudentsImport from "./pages/admin/student/import/StudentImport";
 import Auth from "./pages/auth/Auth";
-import ErrorPage from "./components/Error";
-import StudentLayout from "./components/layouts/StudentLayout";
-import useAxios from "./config/axios";
-import StudentHome from "./pages/student/home/Home";
-import StudentCertificates from "./pages/student/certificates/Certificates";
-import StudentProfile from "./pages/profile/Profile";
 import Certificate from "./pages/certificate/Certificate";
+import ErrorPage from "./components/Error";
 import Events from "./pages/events/Events";
 import Event from "./pages/events/event/Event";
-import StudentSettings from "./pages/student/settings/Settings";
-import Houses from "./pages/houses/Houses";
-import House from "./pages/houses/house/House";
-import AdminHome from "./pages/admin/home/Home";
-import AdminStudents from "./pages/admin/student/Students";
-import AdminStudentsImport from "./pages/admin/student/import/StudentImport";
-import AdminFacultyImport from "./pages/admin/faculty/import/FacultyImport";
-import AdminFaculty from "./pages/admin/faculty/Faculty";
-import AdminSettings from "./pages/admin/settings/Settings";
-import AdminLogs from "./pages/admin/logs/Logs";
-import AdminStudentCertificates from "./pages/admin/student/certificates/Certificates";
-import AdminFeedback from "./pages/admin/feedback/Feedback";
-import AdminFacultyCertificates from "./pages/admin/faculty/certificates/Certificates";
-import AdminLayout from "./components/layouts/AdminLayout";
-import SelectiveLayout from "./components/layouts/SelectiveLayout";
+import FacultyCertificates from "./pages/faculty/certificates/Certificates";
+import FacultyCertifications from "./pages/faculty/certifications/Certificates";
 import FacultyHome from "./pages/faculty/home/Home";
-import Certificates from "./pages/faculty/certificates/Certificates";
-import Enrollments from "./pages/faculty/enrollments/Enrollments";
 import FacultySettings from "./pages/faculty/settings/Settings";
 import FacultyStudent from "./pages/faculty/student/Students";
 import FacultyStudentAdd from "./pages/faculty/student/import/StudentImport";
-import FacultyCertifications from "./pages/faculty/certifications/Certificates";
-import FacultyLayout from "./components/layouts/FacultyLayout";
-import About from "./pages/about/About";
+import Feedback from "./pages/feedback/Feedback";
+import FourZeroFour from "./pages/four-zero-four/FourZeroFour";
+import House from "./pages/houses/house/House";
+import Houses from "./pages/houses/Houses";
 import Lander from "./pages/lander/Lander";
+import Maintainance from "./pages/maintainance-mode/Maintainance";
+import StudentCertificates from "./pages/student/certificates/Certificates";
+import StudentHome from "./pages/student/home/Home";
+import StudentProfile from "./pages/profile/Profile";
+import StudentSettings from "./pages/student/settings/Settings";
+import AdminLayout from "./components/layouts/AdminLayout";
+import FacultyLayout from "./components/layouts/FacultyLayout";
+import SelectiveLayout from "./components/layouts/SelectiveLayout";
+import StudentLayout from "./components/layouts/StudentLayout";
+import Enrollments from "./pages/faculty/enrollments/Enrollments";
+import useAxios from "./config/axios";
+
+const getRouterBasename = () => {
+  const raw = import.meta.env.VITE_BASENAME || "/";
+  if (raw === "/") return "/";
+  return `/${raw.replace(/^\/+|\/+$/g, "")}`;
+};
+
+function withBoundary(element: JSX.Element) {
+  return <ErrorBoundary FallbackComponent={ErrorPage}>{element}</ErrorBoundary>;
+}
 
 function App() {
   const studentRoutes = [
@@ -65,7 +74,7 @@ function App() {
 
   const facultyRoutes = [
     { path: "", element: <FacultyHome /> },
-    { path: "certificates", element: <Certificates /> },
+    { path: "certificates", element: <FacultyCertificates /> },
     { path: "enrollments", element: <Enrollments /> },
     { path: "settings", element: <FacultySettings /> },
     { path: "students", element: <FacultyStudent /> },
@@ -84,84 +93,33 @@ function App() {
 
   const router = createBrowserRouter(
     [
-      {
-        path: "*",
-        element: (
-          <ErrorBoundary FallbackComponent={ErrorPage}>
-            <FourZeroFour />
-          </ErrorBoundary>
-        ),
-      },
-      {
-        path: "/feedback",
-        element: (
-          <ErrorBoundary FallbackComponent={ErrorPage}>
-            <Feedback />
-          </ErrorBoundary>
-        ),
-      },
-      {
-        path: "/auth",
-        element: (
-          <ErrorBoundary FallbackComponent={ErrorPage}>
-            <Auth />
-          </ErrorBoundary>
-        ),
-      },
+      { path: "/feedback", element: withBoundary(<Feedback />) },
+      { path: "/auth", element: withBoundary(<Auth />) },
+      { path: "/", element: withBoundary(<Lander />) },
       {
         path: "/",
-        element: (
-          <ErrorBoundary FallbackComponent={ErrorPage}>
-            <Lander />
-          </ErrorBoundary>
-        ),
-      },
-      {
-        path: "/",
-        element: (
-          <ErrorBoundary FallbackComponent={ErrorPage}>
-            <SelectiveLayout />
-          </ErrorBoundary>
-        ),
+        element: withBoundary(<SelectiveLayout />),
         children: selectiveRoutes,
       },
       {
         path: "/student",
-        element: (
-          <ErrorBoundary FallbackComponent={ErrorPage}>
-            <StudentLayout />
-          </ErrorBoundary>
-        ),
+        element: withBoundary(<StudentLayout />),
         children: studentRoutes,
       },
       {
         path: "/admin",
-        element: (
-          <ErrorBoundary FallbackComponent={ErrorPage}>
-            <AdminLayout />
-          </ErrorBoundary>
-        ),
+        element: withBoundary(<AdminLayout />),
         children: adminRoutes,
       },
       {
         path: "/faculty",
-        element: (
-          <ErrorBoundary FallbackComponent={ErrorPage}>
-            <FacultyLayout />
-          </ErrorBoundary>
-        ),
+        element: withBoundary(<FacultyLayout />),
         children: facultyRoutes,
       },
-      {
-        path: "/about",
-        element: (
-          <ErrorBoundary FallbackComponent={ErrorPage}>
-            <About />
-          </ErrorBoundary>
-        ),
-      },
+      { path: "/about", element: withBoundary(<About />) },
+      { path: "*", element: withBoundary(<FourZeroFour />) },
     ],
-    { basename: import.meta.env.VITE_BASENAME || "/" }
+    { basename: getRouterBasename() }
   );
 
   const maintainanceModeRouter = createBrowserRouter(
@@ -171,7 +129,7 @@ function App() {
       { path: "/admin", element: <AdminLayout />, children: adminRoutes },
       { path: "/about", element: <About /> },
     ],
-    { basename: import.meta.env.VITE_BASENAME || "/" }
+    { basename: getRouterBasename() }
   );
 
   const [maintainenaceMode, setMaintainenaceMode] = useState(false);
@@ -200,9 +158,7 @@ function App() {
 
   return (
     <ErrorBoundary FallbackComponent={ErrorPage}>
-      <RouterProvider
-        router={maintainenaceMode ? maintainanceModeRouter : router}
-      />
+      <RouterProvider router={maintainenaceMode ? maintainanceModeRouter : router} />
     </ErrorBoundary>
   );
 }

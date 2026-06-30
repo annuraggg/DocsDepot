@@ -7,18 +7,30 @@ import { sendError, sendSuccess } from "../utils/sendResponse.js";
 import { type Token } from "@shared-types/Token.js";
 import House from "../models/House.js";
 import Certificate from "../models/Certificate.js";
+import {
+  getSignedDownloadUrl,
+  tryDeleteObject,
+  uploadObject,
+} from "../services/storage/objectStorage.js";
 
 const login = async (c: Context) => {
   const { mid, password } = await c.req.json();
   try {
     const findUser = await User.findOne({ mid: mid.toString() });
     if (!findUser) {
-      console.log("User not found");
+      console.log("User not found: " + mid);
+
+      // get all users mid
+      const allUsers = await User.find({}, { mid: 1 });
+      console.log("All users:", allUsers);
+
+
       return sendError(c, 401, "Invalid Credentials");
     }
 
     const verify = await bcrypt.compare(password, findUser.password);
     if (!verify) {
+      console.log("Password does not match");
       return sendError(c, 401, "Invalid Credentials");
     }
 
@@ -92,11 +104,14 @@ const login = async (c: Context) => {
         token = jwt.sign(data, process.env["JWT_SECRET"]!);
       }
 
-      if (findUser.onboarding?.approved === false && !findUser?.onboarding.firstTime) {
+      if (
+        findUser.onboarding?.approved === false &&
+        !findUser?.onboarding.firstTime
+      ) {
         return sendError(
           c,
           403,
-          "You have been not alloted to any house yet. Please try again after a while."
+          "You have been not alloted to any house yet. Please try again after a while.",
         );
       }
     }
@@ -105,8 +120,8 @@ const login = async (c: Context) => {
       findUser.role === "A"
         ? "Admin"
         : findUser.role === "F"
-        ? "Faculty"
-        : "Student";
+          ? "Faculty"
+          : "Student";
     logger.info(`${roleName} ${mid} logged in at ${new Date().toISOString()}`);
 
     return sendSuccess(c, 200, "Logged In", {
@@ -135,7 +150,7 @@ const firstTimePassword = async (c: Context) => {
               password: await bcrypt.hash(password, 10),
               "onboarding.defaultPW": false,
             },
-          }
+          },
         );
 
         const data: Token = {
@@ -220,7 +235,7 @@ const updateProfile = async (c: Context) => {
           github,
           email,
         },
-      }
+      },
     );
 
     return sendSuccess(c, 200, "Profile updated successfully");
@@ -232,12 +247,64 @@ const updateProfile = async (c: Context) => {
 
 const updateProfilePicture = async (c: Context) => {
   const { _id } = (await c.get("user")) as Token;
-  const { image } = await c.req.json();
+  const { image, objectId } = await c.req.json();
 
   try {
     const user = await User.findOne({ _id: _id });
     if (!user) {
       return sendError(c, 500, "User not found");
+    }
+
+    if (user.profilePictureStorageObject) {
+      await tryDeleteObject(user.profilePictureStorageObject.toString(), _id);
+    }
+
+    if (typeof objectId === "string" && objectId.length > 0) {
+      await User.updateOne(
+        { _id: _id },
+        {
+          $set: {
+            profilePicture: `storage://${objectId}`,
+            profilePictureStorageObject: objectId,
+          },
+        },
+      );
+
+      return sendSuccess(c, 200, "Profile picture updated successfully");
+    }
+
+    if (typeof image === "string" && image.startsWith("data:")) {
+      const match = image.match(/^data:(?<mime>[^;]+);base64,(?<data>.+)$/);
+      if (!match?.groups?.["mime"] || !match.groups["data"]) {
+        return sendError(c, 400, "Invalid profile image payload");
+      }
+
+      const contentType = match.groups["mime"];
+      const body = Buffer.from(match.groups["data"], "base64");
+      const storedObject = await uploadObject({
+        purpose: "user-avatar",
+        ownerType: "user",
+        ownerId: _id,
+        originalName: `profile-${_id}`,
+        contentType,
+        size: body.byteLength,
+        uploadedBy: _id,
+        body,
+        metadata: { userId: _id },
+      });
+
+      await User.updateOne(
+        { _id: _id },
+        {
+          $set: {
+            profilePicture: `storage://${storedObject._id.toString()}`,
+            profilePictureStorageObject: storedObject._id,
+            profilePictureStorageKey: storedObject.key,
+          },
+        },
+      );
+
+      return sendSuccess(c, 200, "Profile picture updated successfully");
     }
 
     await User.updateOne(
@@ -246,13 +313,40 @@ const updateProfilePicture = async (c: Context) => {
         $set: {
           profilePicture: image,
         },
-      }
+      },
     );
 
     return sendSuccess(c, 200, "Profile picture updated successfully");
   } catch (error) {
     console.log(error);
     return sendError(c, 500, "Error updating profile picture");
+  }
+};
+
+const getProfilePictureDownloadUrl = async (c: Context) => {
+  const { _id } = (await c.get("user")) as Token;
+  const { id } = c.req.param();
+
+  try {
+    const user = await User.findById(id || _id);
+    if (!user?.profilePictureStorageObject) {
+      return sendError(c, 404, "Profile picture not found");
+    }
+
+    const downloadUrl = await getSignedDownloadUrl(
+      user.profilePictureStorageObject.toString(),
+    );
+
+    return sendSuccess(c, 200, "Profile picture URL created", {
+      downloadUrl,
+    });
+  } catch (error) {
+    return sendError(
+      c,
+      500,
+      "Error creating profile picture download URL",
+      error,
+    );
   }
 };
 
@@ -277,7 +371,7 @@ const updatePassword = async (c: Context) => {
         $set: {
           password: await bcrypt.hash(newPass, 10),
         },
-      }
+      },
     );
 
     return sendSuccess(c, 200, "Password updated successfully");
@@ -303,7 +397,7 @@ const updateTheme = async (c: Context) => {
         $set: {
           "settings.colorMode": colorMode,
         },
-      }
+      },
     );
 
     const newToken = jwt.sign(
@@ -318,7 +412,7 @@ const updateTheme = async (c: Context) => {
         certificateTheme: user.settings?.certificateLayout || "classic",
         theme: colorMode,
       },
-      process.env["JWT_SECRET"]!
+      process.env["JWT_SECRET"]!,
     );
 
     return sendSuccess(c, 200, "Theme updated successfully", newToken);
@@ -344,7 +438,7 @@ const updateCertificateTheme = async (c: Context) => {
         $set: {
           "settings.certificateLayout": certificateTheme,
         },
-      }
+      },
     );
 
     const newToken = jwt.sign(
@@ -359,14 +453,14 @@ const updateCertificateTheme = async (c: Context) => {
         certificateTheme,
         theme: user.settings?.colorMode || "light",
       },
-      process.env["JWT_SECRET"]!
+      process.env["JWT_SECRET"]!,
     );
 
     return sendSuccess(
       c,
       200,
       "Certificate theme updated successfully",
-      newToken
+      newToken,
     );
   } catch (error) {
     console.log(error);
@@ -380,6 +474,7 @@ export default {
   getProfile,
   updateProfile,
   updateProfilePicture,
+  getProfilePictureDownloadUrl,
   updatePassword,
   updateTheme,
   updateCertificateTheme,

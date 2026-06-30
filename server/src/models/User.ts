@@ -7,6 +7,13 @@ const userSchema = new mongoose.Schema(
     fname: { type: String, required: true },
     lname: { type: String, required: true },
     profilePicture: { type: String, default: "" },
+    profilePictureStorageObject: {
+      type: mongoose.Types.ObjectId,
+      ref: "StoredObject",
+      required: false,
+      default: null,
+    },
+    profilePictureStorageKey: { type: String, required: false },
     gender: { type: String, enum: ["M", "F", "O"], required: true },
     role: {
       type: String,
