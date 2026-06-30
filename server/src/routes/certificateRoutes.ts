@@ -1,7 +1,12 @@
 import { Hono } from "hono";
 import certificationController from "../controllers/certificateController.js";
+import { ensureAuth } from "../middlewares/authenticatorMiddleware.js";
 
 const app = new Hono();
+
+app.get("/verify/:code", certificationController.verifyCertificate);
+
+app.use("*", ensureAuth);
 
 app.get("/", certificationController.getCertificates);
 app.get("/student", certificationController.getStudentCertificates);
@@ -13,8 +18,6 @@ app.get("/house/:id/accepted", certificationController.getHouseAcceptedCertifica
 app.get("/house/:id/pending", certificationController.getHousePendingCertificates);
 app.get("/house/:id/rejected", certificationController.getHouseRejectedCertificates);
 
-
-app.get("/verify/:code", certificationController.verifyCertificate);
 app.get("/:id", certificationController.getCertificateById);
 app.put("/:id/accept", certificationController.acceptCertificate);
 app.put("/:id/reject", certificationController.rejectCertificate);

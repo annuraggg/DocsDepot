@@ -37476,7 +37476,7 @@ import "dotenv/config";
 
 // src/config/init.ts
 import "dotenv/config";
-import { Hono as Hono14 } from "hono";
+import { Hono as Hono15 } from "hono";
 import { prettyJSON } from "hono/pretty-json";
 import { cors } from "hono/cors";
 import { serve } from "@hono/node-server";
@@ -40123,6 +40123,8 @@ var certificateController_default = {
 
 // src/routes/certificateRoutes.ts
 var app4 = new Hono5();
+app4.get("/verify/:code", certificateController_default.verifyCertificate);
+app4.use("*", ensureAuth);
 app4.get("/", certificateController_default.getCertificates);
 app4.get("/student", certificateController_default.getStudentCertificates);
 app4.get("/faculty", certificateController_default.getFacultyCertificates);
@@ -40132,7 +40134,6 @@ app4.get("/house/:id", certificateController_default.getHouseCertificates);
 app4.get("/house/:id/accepted", certificateController_default.getHouseAcceptedCertificates);
 app4.get("/house/:id/pending", certificateController_default.getHousePendingCertificates);
 app4.get("/house/:id/rejected", certificateController_default.getHouseRejectedCertificates);
-app4.get("/verify/:code", certificateController_default.verifyCertificate);
 app4.get("/:id", certificateController_default.getCertificateById);
 app4.put("/:id/accept", certificateController_default.acceptCertificate);
 app4.put("/:id/reject", certificateController_default.rejectCertificate);
@@ -41303,15 +41304,748 @@ app9.get("/:objectId/download", storageController_default.createDownloadUrl);
 app9.delete("/:objectId", storageController_default.removeObject);
 var storageRoutes_default = app9;
 
-// src/config/init.ts
+// src/routes/enterpriseRoutes.ts
+import { Hono as Hono14 } from "hono";
+
+// src/controllers/enterpriseController.ts
+import crypto4 from "node:crypto";
+
+// src/models/ApiCredential.ts
+import mongoose12 from "mongoose";
+var apiCredentialSchema = new mongoose12.Schema(
+  {
+    name: { type: String, required: true, trim: true },
+    keyPrefix: { type: String, required: true, unique: true, index: true },
+    keyHash: { type: String, required: true },
+    scopes: {
+      type: [String],
+      default: ["certificates:read", "verification:read"]
+    },
+    status: {
+      type: String,
+      enum: ["active", "revoked"],
+      default: "active",
+      index: true
+    },
+    createdBy: { type: mongoose12.Schema.Types.ObjectId, ref: "User", required: false },
+    lastUsedAt: { type: Date, required: false },
+    expiresAt: { type: Date, required: false }
+  },
+  { timestamps: true }
+);
+var ApiCredential = mongoose12.model("ApiCredential", apiCredentialSchema);
+var ApiCredential_default = ApiCredential;
+
+// src/models/CertificateTemplate.ts
+import mongoose13 from "mongoose";
+var certificateTemplateSchema = new mongoose13.Schema(
+  {
+    name: { type: String, required: true, trim: true, index: true },
+    organization: {
+      type: mongoose13.Schema.Types.ObjectId,
+      ref: "Organization",
+      required: false,
+      default: null,
+      index: true
+    },
+    status: {
+      type: String,
+      enum: ["draft", "active", "archived"],
+      default: "draft",
+      index: true
+    },
+    category: {
+      type: String,
+      enum: ["completion", "achievement", "compliance", "training", "identity"],
+      default: "completion"
+    },
+    description: { type: String, trim: true, default: "" },
+    fields: {
+      type: [
+        {
+          key: { type: String, required: true },
+          label: { type: String, required: true },
+          required: { type: Boolean, default: true }
+        }
+      ],
+      default: [
+        { key: "recipientName", label: "Recipient name", required: true },
+        { key: "programName", label: "Program name", required: true },
+        { key: "issueDate", label: "Issue date", required: true }
+      ]
+    },
+    design: {
+      accentColor: { type: String, default: "#2563eb" },
+      layout: {
+        type: String,
+        enum: ["formal", "compact", "credential"],
+        default: "formal"
+      }
+    },
+    assetObject: {
+      type: mongoose13.Schema.Types.ObjectId,
+      ref: "StoredObject",
+      default: null
+    },
+    createdBy: { type: mongoose13.Schema.Types.ObjectId, ref: "User", required: false }
+  },
+  { timestamps: true }
+);
+certificateTemplateSchema.index({ organization: 1, status: 1 });
+var CertificateTemplate = mongoose13.model(
+  "CertificateTemplate",
+  certificateTemplateSchema
+);
+var CertificateTemplate_default = CertificateTemplate;
+
+// src/models/Organization.ts
+import mongoose14 from "mongoose";
+var organizationSchema = new mongoose14.Schema(
+  {
+    name: { type: String, required: true, trim: true, index: true },
+    legalName: { type: String, trim: true, default: "" },
+    slug: { type: String, required: true, unique: true, index: true },
+    domain: { type: String, trim: true, lowercase: true, default: "" },
+    type: {
+      type: String,
+      enum: [
+        "university",
+        "school",
+        "training-provider",
+        "corporate",
+        "government",
+        "ngo",
+        "bootcamp",
+        "enterprise"
+      ],
+      default: "enterprise",
+      index: true
+    },
+    status: {
+      type: String,
+      enum: ["active", "trial", "suspended", "archived"],
+      default: "active",
+      index: true
+    },
+    logoObject: {
+      type: mongoose14.Schema.Types.ObjectId,
+      ref: "StoredObject",
+      default: null
+    },
+    owner: { type: mongoose14.Schema.Types.ObjectId, ref: "User", required: false },
+    billing: {
+      plan: {
+        type: String,
+        enum: ["starter", "growth", "enterprise"],
+        default: "starter"
+      },
+      seatLimit: { type: Number, default: 25 },
+      certificateLimit: { type: Number, default: 1e3 }
+    },
+    settings: {
+      publicVerification: { type: Boolean, default: true },
+      requireQrVerification: { type: Boolean, default: true },
+      retentionYears: { type: Number, default: 7 },
+      allowedEmailDomains: { type: [String], default: [] }
+    }
+  },
+  { timestamps: true }
+);
+organizationSchema.index({ status: 1, type: 1 });
+var Organization = mongoose14.model("Organization", organizationSchema);
+var Organization_default = Organization;
+
+// src/models/ReportSubscription.ts
+import mongoose15 from "mongoose";
+var reportSubscriptionSchema = new mongoose15.Schema(
+  {
+    name: { type: String, required: true, trim: true },
+    reportType: {
+      type: String,
+      enum: ["certificate-lifecycle", "verification", "storage", "audit"],
+      default: "certificate-lifecycle",
+      index: true
+    },
+    cadence: {
+      type: String,
+      enum: ["daily", "weekly", "monthly"],
+      default: "weekly"
+    },
+    recipients: { type: [String], default: [] },
+    format: { type: String, enum: ["csv", "pdf"], default: "csv" },
+    status: {
+      type: String,
+      enum: ["active", "paused"],
+      default: "active",
+      index: true
+    },
+    createdBy: { type: mongoose15.Schema.Types.ObjectId, ref: "User", required: false },
+    lastRunAt: { type: Date, required: false }
+  },
+  { timestamps: true }
+);
+var ReportSubscription = mongoose15.model(
+  "ReportSubscription",
+  reportSubscriptionSchema
+);
+var ReportSubscription_default = ReportSubscription;
+
+// src/models/SecuritySettings.ts
+import mongoose16 from "mongoose";
+var securitySettingsSchema = new mongoose16.Schema(
+  {
+    scope: { type: String, default: "global", unique: true, index: true },
+    mfaRequired: { type: Boolean, default: false },
+    passwordRotationDays: { type: Number, default: 180 },
+    sessionTimeoutMinutes: { type: Number, default: 480 },
+    ipAllowlist: { type: [String], default: [] },
+    auditRetentionDays: { type: Number, default: 2555 },
+    publicVerificationEnabled: { type: Boolean, default: true },
+    webhookSigningRequired: { type: Boolean, default: true },
+    updatedBy: { type: mongoose16.Schema.Types.ObjectId, ref: "User", required: false }
+  },
+  { timestamps: true }
+);
+var SecuritySettings = mongoose16.model(
+  "SecuritySettings",
+  securitySettingsSchema
+);
+var SecuritySettings_default = SecuritySettings;
+
+// src/models/WebhookEndpoint.ts
+import mongoose17 from "mongoose";
+var webhookEndpointSchema = new mongoose17.Schema(
+  {
+    name: { type: String, required: true, trim: true },
+    url: { type: String, required: true, trim: true },
+    events: {
+      type: [String],
+      default: ["certificate.issued", "certificate.revoked", "certificate.verified"]
+    },
+    status: {
+      type: String,
+      enum: ["active", "paused", "failed"],
+      default: "active",
+      index: true
+    },
+    secretHash: { type: String, required: true },
+    createdBy: { type: mongoose17.Schema.Types.ObjectId, ref: "User", required: false },
+    lastDeliveryAt: { type: Date, required: false },
+    failureCount: { type: Number, default: 0 }
+  },
+  { timestamps: true }
+);
+var WebhookEndpoint = mongoose17.model("WebhookEndpoint", webhookEndpointSchema);
+var WebhookEndpoint_default = WebhookEndpoint;
+
+// src/controllers/enterpriseController.ts
+var lifecycleStates3 = [
+  "draft",
+  "review",
+  "approval",
+  "issued",
+  "verified",
+  "revoked",
+  "archived"
+];
+var slugify = (value) => value.trim().toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "").slice(0, 80) || `org-${Date.now()}`;
+var monthKey2 = (date2) => `${date2.getUTCFullYear()}-${String(date2.getUTCMonth() + 1).padStart(2, "0")}`;
+var monthLabel2 = (key) => {
+  const [yearText, monthText] = key.split("-");
+  const year2 = Number(yearText) || 1970;
+  const month = Number(monthText) || 1;
+  return new Intl.DateTimeFormat("en", {
+    month: "short",
+    year: "2-digit",
+    timeZone: "UTC"
+  }).format(new Date(Date.UTC(year2, month - 1, 1)));
+};
+var emptyMonthlySeries2 = (months2 = 6) => {
+  const now = /* @__PURE__ */ new Date();
+  return Array.from({ length: months2 }, (_unused, index) => {
+    const date2 = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), 1));
+    date2.setUTCMonth(date2.getUTCMonth() - (months2 - index - 1));
+    const key = monthKey2(date2);
+    return { key, month: monthLabel2(key), issued: 0, submitted: 0, verified: 0 };
+  });
+};
+var getLifecycleState2 = (certificate) => {
+  if (certificate.lifecycleState) return certificate.lifecycleState;
+  if (certificate.status === "approved") return "issued";
+  if (certificate.status === "rejected") return "revoked";
+  return "review";
+};
+var getCertificateDate2 = (certificate) => certificate.issuedAt || certificate.verifiedAt || certificate.updatedAt || certificate.createdAt || /* @__PURE__ */ new Date();
+var getActor = (c5) => c5.get("user");
+var getOverview = async (c5) => {
+  try {
+    const [
+      certificates,
+      users,
+      organizations,
+      templates,
+      objects,
+      auditEvents,
+      apiKeys,
+      webhooks,
+      reports,
+      securitySettings
+    ] = await Promise.all([
+      Certificate_default.find({}).populate("user", "fname lname mid role social").sort({ updatedAt: -1 }).lean(),
+      User_default.find({}).select("fname lname mid role social permissions onboarding createdAt").lean(),
+      Organization_default.find({}).sort({ updatedAt: -1 }).lean(),
+      CertificateTemplate_default.find({}).sort({ updatedAt: -1 }).lean(),
+      StoredObject_default.find({ status: { $ne: "deleted" } }).sort({ updatedAt: -1 }).lean(),
+      AuditEvent_default.find({}).populate("actor", "fname lname mid role").sort({ createdAt: -1 }).limit(25).lean(),
+      ApiCredential_default.find({}).select("-keyHash").sort({ createdAt: -1 }).lean(),
+      WebhookEndpoint_default.find({}).select("-secretHash").sort({ createdAt: -1 }).lean(),
+      ReportSubscription_default.find({}).sort({ createdAt: -1 }).lean(),
+      SecuritySettings_default.findOne({ scope: "global" }).lean()
+    ]);
+    const lifecycleCounts = Object.fromEntries(
+      lifecycleStates3.map((state2) => [state2, 0])
+    );
+    const monthly = emptyMonthlySeries2();
+    const monthlyIndex = new Map(monthly.map((item) => [item.key, item]));
+    let verifiedCount = 0;
+    let revokedCount = 0;
+    certificates.forEach((certificate) => {
+      const lifecycleState = getLifecycleState2(certificate);
+      if (lifecycleState in lifecycleCounts) {
+        lifecycleCounts[lifecycleState] += 1;
+      }
+      if (lifecycleState === "verified") verifiedCount += 1;
+      if (lifecycleState === "revoked") revokedCount += 1;
+      const key = monthKey2(new Date(getCertificateDate2(certificate)));
+      const month = monthlyIndex.get(key);
+      if (!month) return;
+      month.submitted += 1;
+      if (["issued", "verified", "archived"].includes(lifecycleState)) month.issued += 1;
+      if (lifecycleState === "verified") month.verified += 1;
+    });
+    const storageBytes = objects.reduce(
+      (sum, object) => sum + (object.size || 0),
+      0
+    );
+    const storageByPurpose = objects.reduce((acc, object) => {
+      acc[object.purpose] = (acc[object.purpose] || 0) + (object.size || 0);
+      return acc;
+    }, {});
+    const userCounts = users.reduce(
+      (acc, user) => {
+        if (user.role === "A") acc.admins += 1;
+        if (user.role === "F") acc.operators += 1;
+        if (user.role === "S") acc.recipients += 1;
+        return acc;
+      },
+      { admins: 0, operators: 0, recipients: 0 }
+    );
+    const totalCertificates = certificates.length;
+    const verificationRate = totalCertificates > 0 ? Math.round(verifiedCount / totalCertificates * 1e3) / 10 : 0;
+    const revocationRate = totalCertificates > 0 ? Math.round(revokedCount / totalCertificates * 1e3) / 10 : 0;
+    return sendSuccess(c5, 200, "Enterprise overview fetched", {
+      summary: {
+        organizations: organizations.length,
+        users: users.length,
+        certificates: totalCertificates,
+        pendingReviews: lifecycleCounts.review + lifecycleCounts.approval + lifecycleCounts.draft,
+        issuedCertificates: lifecycleCounts.issued + lifecycleCounts.verified + lifecycleCounts.archived,
+        verificationRate,
+        revocationRate,
+        storageBytes,
+        templates: templates.length,
+        activeApiKeys: apiKeys.filter((key) => key.status === "active").length,
+        activeWebhooks: webhooks.filter((hook) => hook.status === "active").length
+      },
+      lifecycleCounts,
+      monthly,
+      userCounts,
+      organizations,
+      templates,
+      certificates: certificates.slice(0, 100),
+      users: users.slice(0, 100),
+      storage: {
+        objects: objects.slice(0, 100),
+        totalBytes: storageBytes,
+        byPurpose: Object.entries(storageByPurpose).map(([purpose, bytes]) => ({
+          purpose,
+          bytes
+        }))
+      },
+      auditEvents,
+      apiKeys,
+      webhooks,
+      reports,
+      securitySettings: securitySettings ?? {
+        scope: "global",
+        mfaRequired: false,
+        passwordRotationDays: 180,
+        sessionTimeoutMinutes: 480,
+        ipAllowlist: [],
+        auditRetentionDays: 2555,
+        publicVerificationEnabled: true,
+        webhookSigningRequired: true
+      }
+    });
+  } catch (error2) {
+    return sendError(c5, 500, "Could not fetch enterprise overview", error2);
+  }
+};
+var listOrganizations = async (c5) => {
+  try {
+    const organizations = await Organization_default.find({}).sort({ updatedAt: -1 }).lean();
+    return sendSuccess(c5, 200, "Organizations fetched", organizations);
+  } catch (error2) {
+    return sendError(c5, 500, "Could not fetch organizations", error2);
+  }
+};
+var createOrganization = async (c5) => {
+  try {
+    const actor = getActor(c5);
+    const body = await c5.req.json();
+    const name = String(body.name || "").trim();
+    if (!name) return sendError(c5, 400, "Organization name is required");
+    const organization = await Organization_default.create({
+      name,
+      legalName: String(body.legalName || name).trim(),
+      slug: slugify(body.slug || name),
+      domain: String(body.domain || "").trim().toLowerCase(),
+      type: body.type || "enterprise",
+      status: body.status || "active",
+      owner: actor?._id || void 0,
+      billing: {
+        plan: body.plan || "starter",
+        seatLimit: Number(body.seatLimit || 25),
+        certificateLimit: Number(body.certificateLimit || 1e3)
+      }
+    });
+    await recordAuditEvent(c5, {
+      action: "organization.created",
+      entityType: "organization",
+      entityId: organization._id.toString(),
+      summary: `Created organization ${organization.name}`
+    });
+    return sendSuccess(c5, 201, "Organization created", organization);
+  } catch (error2) {
+    return sendError(c5, 400, "Could not create organization", error2);
+  }
+};
+var updateOrganization = async (c5) => {
+  try {
+    const { id } = c5.req.param();
+    const body = await c5.req.json();
+    const organization = await Organization_default.findByIdAndUpdate(
+      id,
+      {
+        name: body.name,
+        legalName: body.legalName,
+        domain: body.domain,
+        type: body.type,
+        status: body.status,
+        "billing.plan": body.plan,
+        "billing.seatLimit": body.seatLimit,
+        "billing.certificateLimit": body.certificateLimit,
+        "settings.publicVerification": body.publicVerification,
+        "settings.requireQrVerification": body.requireQrVerification,
+        "settings.retentionYears": body.retentionYears
+      },
+      { new: true, runValidators: true }
+    );
+    if (!organization) return sendError(c5, 404, "Organization not found");
+    await recordAuditEvent(c5, {
+      action: "organization.updated",
+      entityType: "organization",
+      entityId: organization._id.toString(),
+      summary: `Updated organization ${organization.name}`
+    });
+    return sendSuccess(c5, 200, "Organization updated", organization);
+  } catch (error2) {
+    return sendError(c5, 400, "Could not update organization", error2);
+  }
+};
+var createTemplate = async (c5) => {
+  try {
+    const actor = getActor(c5);
+    const body = await c5.req.json();
+    const name = String(body.name || "").trim();
+    if (!name) return sendError(c5, 400, "Template name is required");
+    const template = await CertificateTemplate_default.create({
+      name,
+      organization: body.organization || null,
+      status: body.status || "draft",
+      category: body.category || "completion",
+      description: body.description || "",
+      design: {
+        accentColor: body.accentColor || "#2563eb",
+        layout: body.layout || "formal"
+      },
+      createdBy: actor?._id || void 0
+    });
+    await recordAuditEvent(c5, {
+      action: "template.created",
+      entityType: "certificate-template",
+      entityId: template._id.toString(),
+      summary: `Created certificate template ${template.name}`
+    });
+    return sendSuccess(c5, 201, "Template created", template);
+  } catch (error2) {
+    return sendError(c5, 400, "Could not create template", error2);
+  }
+};
+var updateTemplate = async (c5) => {
+  try {
+    const { id } = c5.req.param();
+    const body = await c5.req.json();
+    const template = await CertificateTemplate_default.findByIdAndUpdate(
+      id,
+      {
+        name: body.name,
+        organization: body.organization || null,
+        status: body.status,
+        category: body.category,
+        description: body.description,
+        "design.accentColor": body.accentColor,
+        "design.layout": body.layout
+      },
+      { new: true, runValidators: true }
+    );
+    if (!template) return sendError(c5, 404, "Template not found");
+    await recordAuditEvent(c5, {
+      action: "template.updated",
+      entityType: "certificate-template",
+      entityId: template._id.toString(),
+      summary: `Updated certificate template ${template.name}`
+    });
+    return sendSuccess(c5, 200, "Template updated", template);
+  } catch (error2) {
+    return sendError(c5, 400, "Could not update template", error2);
+  }
+};
+var createApiKey = async (c5) => {
+  try {
+    const actor = getActor(c5);
+    const body = await c5.req.json();
+    const rawKey = `dd_${crypto4.randomBytes(24).toString("hex")}`;
+    const keyPrefix = rawKey.slice(0, 10);
+    const keyHash = crypto4.createHash("sha256").update(rawKey).digest("hex");
+    const credential = await ApiCredential_default.create({
+      name: String(body.name || "API key").trim(),
+      keyPrefix,
+      keyHash,
+      scopes: Array.isArray(body.scopes) ? body.scopes : void 0,
+      createdBy: actor?._id || void 0
+    });
+    await recordAuditEvent(c5, {
+      action: "api-key.created",
+      entityType: "api-credential",
+      entityId: credential._id.toString(),
+      summary: `Created API key ${credential.name}`
+    });
+    const response = credential.toObject();
+    delete response.keyHash;
+    return sendSuccess(c5, 201, "API key created", { ...response, secret: rawKey });
+  } catch (error2) {
+    return sendError(c5, 400, "Could not create API key", error2);
+  }
+};
+var revokeApiKey = async (c5) => {
+  try {
+    const { id } = c5.req.param();
+    const credential = await ApiCredential_default.findByIdAndUpdate(
+      id,
+      { status: "revoked" },
+      { new: true }
+    ).select("-keyHash");
+    if (!credential) return sendError(c5, 404, "API key not found");
+    await recordAuditEvent(c5, {
+      action: "api-key.revoked",
+      entityType: "api-credential",
+      entityId: credential._id.toString(),
+      summary: `Revoked API key ${credential.name}`
+    });
+    return sendSuccess(c5, 200, "API key revoked", credential);
+  } catch (error2) {
+    return sendError(c5, 400, "Could not revoke API key", error2);
+  }
+};
+var createWebhook = async (c5) => {
+  try {
+    const actor = getActor(c5);
+    const body = await c5.req.json();
+    const url = String(body.url || "").trim();
+    if (!url.startsWith("https://")) {
+      return sendError(c5, 400, "Webhook URL must use HTTPS");
+    }
+    const secret = crypto4.randomBytes(24).toString("hex");
+    const webhook = await WebhookEndpoint_default.create({
+      name: String(body.name || "Webhook").trim(),
+      url,
+      events: Array.isArray(body.events) ? body.events : void 0,
+      secretHash: crypto4.createHash("sha256").update(secret).digest("hex"),
+      createdBy: actor?._id || void 0
+    });
+    await recordAuditEvent(c5, {
+      action: "webhook.created",
+      entityType: "webhook",
+      entityId: webhook._id.toString(),
+      summary: `Created webhook ${webhook.name}`
+    });
+    const response = webhook.toObject();
+    delete response.secretHash;
+    return sendSuccess(c5, 201, "Webhook created", { ...response, secret });
+  } catch (error2) {
+    return sendError(c5, 400, "Could not create webhook", error2);
+  }
+};
+var updateWebhook = async (c5) => {
+  try {
+    const { id } = c5.req.param();
+    const body = await c5.req.json();
+    const webhook = await WebhookEndpoint_default.findByIdAndUpdate(
+      id,
+      {
+        name: body.name,
+        url: body.url,
+        events: body.events,
+        status: body.status
+      },
+      { new: true, runValidators: true }
+    ).select("-secretHash");
+    if (!webhook) return sendError(c5, 404, "Webhook not found");
+    await recordAuditEvent(c5, {
+      action: "webhook.updated",
+      entityType: "webhook",
+      entityId: webhook._id.toString(),
+      summary: `Updated webhook ${webhook.name}`
+    });
+    return sendSuccess(c5, 200, "Webhook updated", webhook);
+  } catch (error2) {
+    return sendError(c5, 400, "Could not update webhook", error2);
+  }
+};
+var createReport = async (c5) => {
+  try {
+    const actor = getActor(c5);
+    const body = await c5.req.json();
+    const report = await ReportSubscription_default.create({
+      name: String(body.name || "Lifecycle report").trim(),
+      reportType: body.reportType || "certificate-lifecycle",
+      cadence: body.cadence || "weekly",
+      recipients: Array.isArray(body.recipients) ? body.recipients : [],
+      format: body.format || "csv",
+      createdBy: actor?._id || void 0
+    });
+    await recordAuditEvent(c5, {
+      action: "report.created",
+      entityType: "report-subscription",
+      entityId: report._id.toString(),
+      summary: `Created report ${report.name}`
+    });
+    return sendSuccess(c5, 201, "Report created", report);
+  } catch (error2) {
+    return sendError(c5, 400, "Could not create report", error2);
+  }
+};
+var updateReport = async (c5) => {
+  try {
+    const { id } = c5.req.param();
+    const body = await c5.req.json();
+    const report = await ReportSubscription_default.findByIdAndUpdate(
+      id,
+      {
+        name: body.name,
+        reportType: body.reportType,
+        cadence: body.cadence,
+        recipients: body.recipients,
+        format: body.format,
+        status: body.status
+      },
+      { new: true, runValidators: true }
+    );
+    if (!report) return sendError(c5, 404, "Report not found");
+    await recordAuditEvent(c5, {
+      action: "report.updated",
+      entityType: "report-subscription",
+      entityId: report._id.toString(),
+      summary: `Updated report ${report.name}`
+    });
+    return sendSuccess(c5, 200, "Report updated", report);
+  } catch (error2) {
+    return sendError(c5, 400, "Could not update report", error2);
+  }
+};
+var updateSecuritySettings = async (c5) => {
+  try {
+    const actor = getActor(c5);
+    const body = await c5.req.json();
+    const settings = await SecuritySettings_default.findOneAndUpdate(
+      { scope: "global" },
+      {
+        mfaRequired: Boolean(body.mfaRequired),
+        passwordRotationDays: Number(body.passwordRotationDays || 180),
+        sessionTimeoutMinutes: Number(body.sessionTimeoutMinutes || 480),
+        ipAllowlist: Array.isArray(body.ipAllowlist) ? body.ipAllowlist : [],
+        auditRetentionDays: Number(body.auditRetentionDays || 2555),
+        publicVerificationEnabled: Boolean(body.publicVerificationEnabled),
+        webhookSigningRequired: Boolean(body.webhookSigningRequired),
+        updatedBy: actor?._id || void 0
+      },
+      { new: true, upsert: true, runValidators: true }
+    );
+    await recordAuditEvent(c5, {
+      action: "security.updated",
+      entityType: "security-settings",
+      entityId: settings._id.toString(),
+      summary: "Updated security settings"
+    });
+    return sendSuccess(c5, 200, "Security settings updated", settings);
+  } catch (error2) {
+    return sendError(c5, 400, "Could not update security settings", error2);
+  }
+};
+var enterpriseController_default = {
+  createApiKey,
+  createOrganization,
+  createReport,
+  createTemplate,
+  createWebhook,
+  getOverview,
+  listOrganizations,
+  revokeApiKey,
+  updateOrganization,
+  updateReport,
+  updateSecuritySettings,
+  updateTemplate,
+  updateWebhook
+};
+
+// src/routes/enterpriseRoutes.ts
 var app10 = new Hono14();
+app10.use("*", ensureAuth);
+app10.get("/overview", enterpriseController_default.getOverview);
+app10.get("/organizations", enterpriseController_default.listOrganizations);
+app10.post("/organizations", enterpriseController_default.createOrganization);
+app10.put("/organizations/:id", enterpriseController_default.updateOrganization);
+app10.post("/templates", enterpriseController_default.createTemplate);
+app10.put("/templates/:id", enterpriseController_default.updateTemplate);
+app10.post("/api-keys", enterpriseController_default.createApiKey);
+app10.put("/api-keys/:id/revoke", enterpriseController_default.revokeApiKey);
+app10.post("/webhooks", enterpriseController_default.createWebhook);
+app10.put("/webhooks/:id", enterpriseController_default.updateWebhook);
+app10.post("/reports", enterpriseController_default.createReport);
+app10.put("/reports/:id", enterpriseController_default.updateReport);
+app10.put("/security", enterpriseController_default.updateSecuritySettings);
+var enterpriseRoutes_default = app10;
+
+// src/config/init.ts
+var app11 = new Hono15();
 var port = parseInt(process.env["PORT"]);
 var maintainanceMode = false;
 var setMaintainanceMode = (mode) => {
   maintainanceMode = mode;
 };
-app10.use(prettyJSON());
-app10.use(
+app11.use(prettyJSON());
+app11.use(
   cors({
     origin: [
       "http://localhost:5173",
@@ -41326,27 +42060,28 @@ app10.use(
     credentials: true
   })
 );
-app10.use(performanceMiddleware_default);
-app10.use(attachAuth);
-app10.post("/", (c5) => {
+app11.use(performanceMiddleware_default);
+app11.use(attachAuth);
+app11.post("/", (c5) => {
   return c5.json({ status: "ok", version: process.env["VERSION"] });
 });
-app10.route("/auth", authRoutes_default);
-app10.route("/enrollment", enrollmentRoutes_default);
-app10.route("/houses", houseRoutes_default);
-app10.route("/events", eventsRoutes_default);
-app10.route("/certificates", certificateRoutes_default);
-app10.route("/notifications", notificationRoutes_default);
-app10.route("/feedback", feedbackRoutes_default);
-app10.route("/dashboard", dashboardRoutes_default);
-app10.route("/user", userRoute_default);
-app10.route("/logs", logRoutes_default);
-app10.route("/maintainance", maintainanceRoute_default);
-app10.route("/backup", backupRoute_default);
-app10.route("/storage", storageRoutes_default);
-app10.use("/static/*", serveStatic({ root: "./src/" }));
-serve({ fetch: app10.fetch, port });
-var init_default = app10;
+app11.route("/auth", authRoutes_default);
+app11.route("/enrollment", enrollmentRoutes_default);
+app11.route("/houses", houseRoutes_default);
+app11.route("/events", eventsRoutes_default);
+app11.route("/certificates", certificateRoutes_default);
+app11.route("/notifications", notificationRoutes_default);
+app11.route("/feedback", feedbackRoutes_default);
+app11.route("/dashboard", dashboardRoutes_default);
+app11.route("/user", userRoute_default);
+app11.route("/logs", logRoutes_default);
+app11.route("/maintainance", maintainanceRoute_default);
+app11.route("/backup", backupRoute_default);
+app11.route("/storage", storageRoutes_default);
+app11.route("/enterprise", enterpriseRoutes_default);
+app11.use("/static/*", serveStatic({ root: "./src/" }));
+serve({ fetch: app11.fetch, port });
+var init_default = app11;
 
 // src/index.ts
 var port2 = parseInt(process.env["PORT"]);
